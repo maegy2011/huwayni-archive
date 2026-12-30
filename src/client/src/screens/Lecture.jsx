@@ -1,0 +1,128 @@
+import React, { useCallback, useEffect, useState } from 'react';
+import { ArrowRight, ChevronDown, ChevronUp, Download, GitCompare, RefreshCw, SlidersHorizontal } from 'lucide-react';
+import { get, del, post } from '../api';
+import PlayerDeck from '../components/PlayerDeck';
+import BlockEditor, { SyncView } from '../components/BlockEditor';
+import NoteCard from '../components/NoteCard';
+import NoteEditorSheet from '../components/NoteEditorSheet';
+import { DiffSheet, SyncReviewSheet, RetranscribeSheet, ExportSheet } from '../components/Sheets';
+
+export default function Lecture({ id, initialSec, onBack, onToast, onDirty }) {
+  const [data, setData] = useState(null);
+  const [tab, setTab] = useState('text');
+  const [textMode, setTextMode] = useState('reader'); // reader | editor
+  const [sec, setSec] = useState(initialSec || 0);
+  const [noteDraft, setNoteDraft] = useState(null);
+  const [sheet, setSheet] = useState(null); // diff | sync | reasr | export
+  const [notesOpen, setNotesOpen] = useState(false);
+
+  const load = useCallback(() => get(`/api/lectures/${id}`).then(setData).catch(e => onToast?.(e.message)), [id, onToast]);
+  useEffect(() => { load(); }, [load]);
+  useEffect(() => {
+    if (initialSec != null) setSec(initialSec);
+  }, [initialSec]);
+  useEffect(() => {
+    const state = data?.jobs?.[0]?.status;
+    if (state === 'queued' || state === 'running') { const t = setTimeout(load, 2500); return () => clearTimeout(t); }
+  }, [data?.jobs, load]);
+
+  if (!data) return <div className="page empty">جارٍ تحميل المادة…</div>;
+  const notes = data.notes || [];
+  const activeNote = notes.find(n => sec >= n.start_sec && sec <= n.end_sec) || null;
+
+  const removeNote = async (n) => {
+    if (!confirm('حذف هذه الملاحظة؟')) return;
+    await del(`/api/notes/${n.id}`); load(); onDirty?.();
+  };
+  const suggestNote = async (n) => {
+    try { const r = await post(`/api/notes/${n.id}/suggest`); onToast?.(r.ok ? 'اقترح AI العنوان والوصف والوسوم' : (r.error || 'تعذّر الاقتراح')); load(); }
+    catch (e) { onToast?.(e.message); }
+  };
+  const playNote = (n) => {
+    const media = document.querySelector('.player video, .player audio');
+    if (media) { try { media.currentTime = n.start_sec; media.play(); } catch {} }
+    setSec(n.start_sec);
+    onToast?.(`تشغيل الملاحظة من ${n.start_sec.toFixed(1)}ث`);
+  };
+
+  return (
+    <div className="page" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+      <div className="row between">
+        <button className="btn sm" onClick={onBack}><ArrowRight size={14} /> المكتبة</button>
+        <div className="row" style={{ gap: 6 }}>
+          <button className="btn sm" onClick={() => setSheet('diff')}><GitCompare size={14} /> النسخ</button>
+          <button className="btn sm" onClick={() => setSheet('export')}><Download size={14} /> التصدير</button>
+        </div>
+      </div>
+      <div>
+        <h1 style={{ fontSize: 'var(--text-2xl)', fontWeight: 600 }}>{data.title}</h1>
+        {data.description && <p className="muted mt-2">{data.description}</p>}
+        <div className="meta-line mt-2">
+          {data.category && <span>{data.category}</span>}
+          {(data.tags || []).map(t => <span key={t} className="chip" style={{ minHeight: 24, fontSize: '0.75rem' }}>#{t}</span>)}
+          <span className="seal">✓ تطابق الكلمات</span>
+          {data.jobs?.[0] && <span className="small muted">المعالجة: {data.jobs[0].status} {data.jobs[0].message}</span>}
+        </div>
+      </div>
+
+      <PlayerDeck lecture={data} notes={notes} onTime={setSec}
+        onNoteCreated={d => setNoteDraft({ ...d, lecture_id: id })}
+        onToast={onToast} />
+
+      <div className="tabs">
+        <button className={`tab ${tab === 'text' ? 'active' : ''}`} onClick={() => setTab('text')}>المتن</button>
+        <button className={`tab ${tab === 'notes' ? 'active' : ''}`} onClick={() => setTab('notes')}>الملاحظات ({notes.length})</button>
+        <button className={`tab ${tab === 'review' ? 'active' : ''}`} onClick={() => setTab('review')}>المراجعة والتصدير</button>
+      </div>
+
+      {tab === 'text' && (
+        <div>
+          <div className="row wrap between" style={{ marginBlockEnd: 12 }}>
+            <div className="row" style={{ gap: 6 }}>
+              <button className={`chip ${textMode === 'reader' ? 'active' : ''}`} onClick={() => setTextMode('reader')}>قراءة متزامنة</button>
+              <button className={`chip ${textMode === 'editor' ? 'active' : ''}`} onClick={() => setTextMode('editor')}>المحرر المتقدم</button>
+            </div>
+            <span className="small muted">الضغط على أي جملة ينقل التشغيل إليها</span>
+          </div>
+          {textMode === 'reader'
+            ? <SyncView segments={data.segments || []} activeSec={sec} onSeek={t => {
+                const m = document.querySelector('.player video, .player audio'); if (m) { try { m.currentTime = t; m.play(); } catch {} }
+                setSec(t);
+              }} onReview={() => setSheet('sync')} />
+            : <BlockEditor lecture={data} text={data.text} activeSec={sec} onSaved={load} onToast={onToast} />}
+        </div>
+      )}
+
+      {tab === 'notes' && (
+        <div>
+          <button className="accordion-head" onClick={() => setNotesOpen(o => !o)} aria-expanded={notesOpen}>
+            <span className="row">كروت الملاحظات <span className="chip">{notes.length}</span></span>
+            {notesOpen ? <ChevronUp size={18} /> : <ChevronDown size={18} />}
+          </button>
+          <p className="small muted" style={{ marginBlockEnd: 12 }}>قائمة مطوية افتراضياً · اضغط على أي كارت للانتقال والتشغيل من بدايته</p>
+          {notesOpen && <div style={{ display: 'grid', gap: 8 }}>
+            {notes.map(n => <NoteCard key={n.id} note={n} active={activeNote?.id === n.id}
+              onPlay={playNote} onEdit={() => setNoteDraft(n)} onDelete={removeNote} onSuggest={suggestNote} />)}
+            {!notes.length && <p className="empty">لا ملاحظات بعد — استخدم زر «ابدأ ملاحظة» أثناء التشغيل</p>}
+          </div>}
+        </div>
+      )}
+
+      {tab === 'review' && (
+        <div style={{ display: 'grid', gap: 10 }}>
+          <button className="btn" onClick={() => setSheet('diff')}><GitCompare size={15} /> عرض الفرق بين raw / المنسّق / المعتمد</button>
+          <button className="btn" onClick={() => setSheet('sync')}><SlidersHorizontal size={15} /> مراجعة وتصحيح ملف المزامنة</button>
+          <button className="btn" onClick={() => setSheet('reasr')}><RefreshCw size={15} /> إعادة تفريغ مقطع لتصحيح خطأ</button>
+          <button className="btn primary" onClick={() => setSheet('export')}><Download size={15} /> التصدير وإدارة الوسائط</button>
+        </div>
+      )}
+
+      {noteDraft && <NoteEditorSheet draft={noteDraft} lectureId={id} onClose={() => setNoteDraft(null)}
+        onSaved={() => { load(); onDirty?.(); }} onToast={onToast} />}
+      {sheet === 'diff' && <DiffSheet lecture={data} onClose={() => setSheet(null)} onToast={onToast} />}
+      {sheet === 'sync' && <SyncReviewSheet lecture={data} onClose={() => setSheet(null)} onSaved={() => { load(); onDirty?.(); }} onToast={onToast} />}
+      {sheet === 'reasr' && <RetranscribeSheet lecture={data} onClose={() => setSheet(null)} onSaved={() => { load(); onDirty?.(); }} onToast={onToast} />}
+      {sheet === 'export' && <ExportSheet lecture={data} onClose={() => setSheet(null)} onToast={onToast} />}
+    </div>
+  );
+}

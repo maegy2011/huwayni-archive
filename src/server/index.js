@@ -1,0 +1,482 @@
+'use strict';
+const fs = require('node:fs');
+const path = require('node:path');
+const crypto = require('node:crypto');
+const express = require('express');
+const {
+  db, DATA_DIR, now, uid, getLecture, listLectures, getTextState, getSegments,
+  getNotes, getSeries, search, getSetting, setSetting, rebuildSearchIndex,
+} = require('./db');
+const { normalizeArabic, sha256Text } = require('./crypto');
+const nim = require('./nim');
+const pipeline = require('./pipeline');
+const exporters = require('./exporters');
+
+const app = express();
+const PORT = Number(process.env.PORT || 3780);
+const UPLOAD_DIR = path.join(DATA_DIR, 'uploads');
+fs.mkdirSync(UPLOAD_DIR, { recursive: true });
+app.use(express.json({ limit: '4mb' }));
+
+/* Single-worker queue: TinyASR WASM holds ~100 MiB; never run two jobs at once. */
+const queue = [];
+let busy = false;
+function enqueue(fn) {
+  return new Promise((resolve, reject) => {
+    queue.push({ fn, resolve, reject });
+    drain();
+  });
+}
+async function drain() {
+  if (busy || !queue.length) return;
+  busy = true;
+  const task = queue.shift();
+  try { task.resolve(await task.fn()); }
+  catch (e) { task.reject(e); }
+  finally { busy = false; drain(); }
+}
+
+function serializeLecture(lec, { full = false } = {}) {
+  if (!lec) return null;
+  const out = {
+    ...lec,
+    tags: JSON.parse(lec.tags_json || '[]'),
+    playback_prefs: JSON.parse(lec.playback_prefs_json || '{}'),
+    silence_gaps: JSON.parse(lec.silence_gaps_json || '[]'),
+    has_audio: !!(lec.audio_path && fs.existsSync(lec.audio_path)),
+    has_original: !!(lec.original_path && fs.existsSync(lec.original_path)),
+  };
+  delete out.tags_json; delete out.playback_prefs_json; delete out.silence_gaps_json;
+  if (full) {
+    out.text = getTextState(lec.id);
+    out.segments = getSegments(lec.id);
+    out.notes = getNotes(lec.id);
+    out.revisions = db.prepare('SELECT * FROM text_revisions WHERE lecture_id=? ORDER BY created_at DESC').all(lec.id);
+    out.sync_revisions = db.prepare('SELECT * FROM sync_revisions WHERE lecture_id=? ORDER BY created_at DESC').all(lec.id);
+    out.series = db.prepare('SELECT s.id, s.title FROM series s JOIN series_items si ON si.series_id=s.id WHERE si.lecture_id=?').all(lec.id);
+    out.jobs = db.prepare('SELECT * FROM jobs WHERE lecture_id=? ORDER BY created_at DESC LIMIT 10').all(lec.id);
+  }
+  return out;
+}
+function serializeNote(n) {
+  return { ...n, tags: JSON.parse(n.tags_json || '[]') };
+}
+
+/* ---------- health & settings ---------- */
+app.get('/api/health', (_req, res) => res.json({ ok: true, app: 'huwayni-archive', time: now(), locked: !!getSetting('lock_hash') }));
+function deriveLock(pass, salt) { return crypto.scryptSync(String(pass), salt, 32).toString('hex'); }
+app.put('/api/settings/lock', (req, res) => {
+  const pass = String(req.body?.passphrase || '');
+  if (pass.length < 4) return res.status(400).json({ error: 'passphrase too short' });
+  const salt = crypto.randomBytes(16).toString('hex');
+  setSetting('lock_hash', `${salt}:${deriveLock(pass, salt)}`);
+  res.json({ ok: true, locked: true });
+});
+app.post('/api/lock/verify', (req, res) => {
+  const stored = getSetting('lock_hash');
+  const [salt, hash] = String(stored || '').split(':');
+  const ok = !!salt && !!hash && crypto.timingSafeEqual(Buffer.from(hash, 'hex'), Buffer.from(deriveLock(req.body?.passphrase || '', salt), 'hex'));
+  res.json({ ok });
+});
+app.delete('/api/settings/lock', (req, res) => {
+  const stored = getSetting('lock_hash');
+  const [salt, hash] = String(stored || '').split(':');
+  if (!salt || deriveLock(req.body?.passphrase || '', salt) !== hash)
+    return res.status(403).json({ error: 'passphrase mismatch' });
+  db.prepare("DELETE FROM settings WHERE key='lock_hash'").run();
+  res.json({ ok: true, locked: false });
+});
+app.get('/api/stats', (_req, res) => {
+  const lectures = db.prepare('SELECT count(*) n, coalesce(sum(duration_sec),0) sec FROM lectures').get();
+  res.json({
+    lectures: lectures.n, total_hours: +(lectures.sec / 3600).toFixed(2),
+    notes: db.prepare('SELECT count(*) n FROM notes').get().n,
+    series: db.prepare('SELECT count(*) n FROM series').get().n,
+    disk_bytes: (() => { try { return fs.statSync(path.join(DATA_DIR, 'archive.sqlite')).size; } catch { return 0; } })(),
+    environment: { tinyasr: 'ar INT4', nim: nim.keyStatus().configured },
+  });
+});
+app.get('/api/settings', (_req, res) => res.json({
+  theme: JSON.parse(getSetting('theme', '{}')),
+  playback_defaults: JSON.parse(getSetting('playback_defaults', '{}')),
+  nim: nim.keyStatus(),
+}));
+app.patch('/api/settings', (req, res) => {
+  const { theme, playback_defaults } = req.body || {};
+  if (theme) setSetting('theme', JSON.stringify(theme));
+  if (playback_defaults) setSetting('playback_defaults', JSON.stringify(playback_defaults));
+  res.json({ ok: true });
+});
+
+/* ---------- NIM ---------- */
+app.get('/api/nim/status', (_req, res) => res.json(nim.keyStatus()));
+app.put('/api/nim/key', (req, res) => {
+  nim.setStoredKey(String(req.body?.api_key || '').trim());
+  res.json(nim.keyStatus());
+});
+app.put('/api/nim/model', (req, res) => {
+  nim.setStoredModel(String(req.body?.model || '').trim());
+  res.json(nim.keyStatus());
+});
+app.get('/api/nim/models', async (req, res) => {
+  try { res.json(await nim.getModels(req.query.refresh === '1')); }
+  catch (e) { res.status(502).json({ error: e.message }); }
+});
+app.post('/api/nim/test', async (req, res) => {
+  const apiKey = req.body?.api_key ? String(req.body.api_key).trim() : nim.getStoredKey();
+  const model = req.body?.model ? String(req.body.model).trim() : nim.getStoredModel();
+  res.json(await nim.testConnection(apiKey, model));
+});
+
+/* ---------- resumable upload ---------- */
+app.post('/api/uploads/init', (req, res) => {
+  const filename = String(req.body?.filename || 'مادة').slice(0, 255);
+  const total_size = Number(req.body?.total_size) || 0;
+  if (total_size <= 0) return res.status(400).json({ error: 'total_size required' });
+  const id = uid();
+  db.prepare('INSERT INTO uploads (id, filename, total_size, received, status, created_at, updated_at) VALUES (?,?,?,0,\'open\',?,?)')
+    .run(id, filename, total_size, now(), now());
+  fs.writeFileSync(path.join(UPLOAD_DIR, `${id}.part`), '');
+  res.json({ id, filename, total_size, received: 0 });
+});
+app.get('/api/uploads/:id', (req, res) => {
+  const up = db.prepare('SELECT * FROM uploads WHERE id=?').get(req.params.id);
+  if (!up) return res.status(404).json({ error: 'upload not found' });
+  res.json(up);
+});
+app.put('/api/uploads/:id/chunk', async (req, res) => {
+  const up = db.prepare('SELECT * FROM uploads WHERE id=?').get(req.params.id);
+  if (!up || up.status !== 'open') return res.status(404).json({ error: 'upload not open' });
+  const offset = Number(req.query.offset);
+  const partPath = path.join(UPLOAD_DIR, `${up.id}.part`);
+  if (!Number.isInteger(offset) || offset < 0) return res.status(400).json({ error: 'bad offset' });
+  const chunks = [];
+  let received = 0;
+  for await (const c of req) { chunks.push(c); received += c.length; }
+  if (offset + received > up.total_size) return res.status(413).json({ error: 'chunk exceeds total_size' });
+  const fd = fs.openSync(partPath, 'r+');
+  try { fs.writeSync(fd, Buffer.concat(chunks), 0, received, offset); }
+  finally { fs.closeSync(fd); }
+  const newReceived = Math.max(up.received, offset + received);
+  db.prepare('UPDATE uploads SET received=?, updated_at=? WHERE id=?').run(newReceived, now(), up.id);
+  res.json({ id: up.id, received: newReceived, total_size: up.total_size });
+});
+app.post('/api/uploads/:id/complete', async (req, res) => {
+  const up = db.prepare('SELECT * FROM uploads WHERE id=?').get(req.params.id);
+  if (!up || up.status !== 'open') return res.status(404).json({ error: 'upload not open' });
+  const partPath = path.join(UPLOAD_DIR, `${up.id}.part`);
+  if (!fs.existsSync(partPath) || fs.statSync(partPath).size !== up.total_size)
+    return res.status(409).json({ error: 'upload incomplete', received: fs.existsSync(partPath) ? fs.statSync(partPath).size : 0 });
+  const lectureId = uid();
+  const ext = path.extname(up.filename).toLowerCase() || '.bin';
+  const mediaDir = path.join(DATA_DIR, 'media', lectureId);
+  fs.mkdirSync(mediaDir, { recursive: true });
+  const originalPath = path.join(mediaDir, `original${ext}`);
+  fs.renameSync(partPath, originalPath);
+  db.prepare('UPDATE uploads SET status=\'done\', updated_at=? WHERE id=?').run(now(), up.id);
+  const title = String(req.body?.title || '').trim();
+  const ts = now();
+  db.prepare(`INSERT INTO lectures (id, title, description, category, tags_json, media_state,
+    original_path, original_mime, duration_sec, last_position_sec, created_at, updated_at)
+    VALUES (?, ?, '', '', '[]', 'full', ?, ?, 0, 0, ?, ?)`)
+    .run(lectureId, title || path.basename(up.filename, ext), originalPath, req.body?.mime || '', ts, ts);
+  res.json({ lectureId, status: 'processing' });
+  enqueue(() => pipeline.processLecture(lectureId, { title }))
+    .then(() => rebuildSearchIndex())
+    .catch(err => console.error('pipeline error', lectureId, err.message));
+});
+app.delete('/api/uploads/:id', (req, res) => {
+  const up = db.prepare('SELECT * FROM uploads WHERE id=?').get(req.params.id);
+  if (!up) return res.status(404).json({ error: 'not found' });
+  try { fs.unlinkSync(path.join(UPLOAD_DIR, `${up.id}.part`)); } catch {}
+  db.prepare("UPDATE uploads SET status='cancelled', updated_at=? WHERE id=?").run(now(), up.id);
+  res.json({ ok: true });
+});
+
+/* ---------- lectures ---------- */
+app.get('/api/lectures', (req, res) => {
+  let rows = listLectures();
+  if (req.query.series) {
+    const ids = new Set(db.prepare('SELECT lecture_id FROM series_items WHERE series_id=?').all(req.query.series).map(r => r.lecture_id));
+    rows = rows.filter(l => ids.has(l.id));
+  }
+  if (req.query.category) rows = rows.filter(l => l.category === req.query.category);
+  if (req.query.media_state) rows = rows.filter(l => l.media_state === req.query.media_state);
+  if (req.query.continue) rows = rows.filter(l => l.last_position_sec > 5 && l.last_position_sec < l.duration_sec - 5);
+  res.json(rows.map(l => serializeLecture(l)));
+});
+app.get('/api/lectures/:id', (req, res) => {
+  const lec = getLecture(req.params.id);
+  if (!lec) return res.status(404).json({ error: 'not found' });
+  res.json(serializeLecture(lec, { full: true }));
+});
+app.patch('/api/lectures/:id', (req, res) => {
+  const lec = getLecture(req.params.id);
+  if (!lec) return res.status(404).json({ error: 'not found' });
+  const { title, description, category, tags } = req.body || {};
+  db.prepare('UPDATE lectures SET title=?, description=?, category=?, tags_json=?, updated_at=? WHERE id=?')
+    .run(title ?? lec.title, description ?? lec.description, category ?? lec.category,
+      JSON.stringify(tags ?? JSON.parse(lec.tags_json || '[]')), now(), lec.id);
+  rebuildSearchIndex();
+  res.json(serializeLecture(getLecture(lec.id)));
+});
+app.delete('/api/lectures/:id', (req, res) => {
+  const lec = getLecture(req.params.id);
+  if (!lec) return res.status(404).json({ error: 'not found' });
+  db.prepare('DELETE FROM lectures WHERE id=?').run(lec.id);
+  try { fs.rmSync(path.join(DATA_DIR, 'media', lec.id), { recursive: true, force: true }); } catch {}
+  rebuildSearchIndex();
+  res.json({ ok: true });
+});
+app.post('/api/lectures/:id/progress', (req, res) => {
+  const lec = getLecture(req.params.id);
+  if (!lec) return res.status(404).json({ error: 'not found' });
+  const pos = Math.max(0, Number(req.body?.position_sec) || 0);
+  const prefs = req.body?.playback_prefs
+    ? JSON.stringify({ ...JSON.parse(lec.playback_prefs_json || '{}'), ...req.body.playback_prefs })
+    : lec.playback_prefs_json;
+  db.prepare('UPDATE lectures SET last_position_sec=?, playback_prefs_json=? WHERE id=?').run(pos, prefs, lec.id);
+  res.json({ ok: true, last_position_sec: pos });
+});
+app.post('/api/lectures/:id/media-state', (req, res) => {
+  const lec = getLecture(req.params.id);
+  if (!lec) return res.status(404).json({ error: 'not found' });
+  const state = String(req.body?.media_state || '');
+  if (!['full', 'audio_only', 'text_only'].includes(state)) return res.status(400).json({ error: 'bad media_state' });
+  const mediaDir = path.join(DATA_DIR, 'media', lec.id);
+  let original = lec.original_path, audio = lec.audio_path;
+  if (state === 'audio_only' && lec.original_path && fs.existsSync(lec.original_path)) {
+    fs.unlinkSync(lec.original_path); original = null;
+  }
+  if (state === 'text_only') {
+    if (lec.original_path && fs.existsSync(lec.original_path)) fs.unlinkSync(lec.original_path);
+    if (lec.audio_path && fs.existsSync(lec.audio_path)) fs.unlinkSync(lec.audio_path);
+    original = null; audio = null;
+  }
+  db.prepare('UPDATE lectures SET media_state=?, original_path=?, audio_path=?, updated_at=? WHERE id=?')
+    .run(state, original, audio, now(), lec.id);
+  res.json(serializeLecture(getLecture(lec.id)));
+});
+app.get('/api/lectures/:id/media', (req, res) => {
+  const lec = getLecture(req.params.id);
+  if (!lec) return res.status(404).json({ error: 'not found' });
+  const wantAudio = req.query.kind === 'audio' || lec.media_state === 'audio_only';
+  const file = lec.media_state === 'text_only' ? null : (wantAudio ? lec.audio_path : (lec.original_path || lec.audio_path));
+  if (!file || !fs.existsSync(file)) return res.status(404).json({ error: 'media unavailable' });
+  const size = fs.statSync(file).size;
+  const mime = file.endsWith('.opus') ? 'audio/ogg' :
+    (req.headers.range ? 'application/octet-stream' : (lec.original_mime || 'application/octet-stream'));
+  const range = req.headers.range;
+  if (range) {
+    const m = /bytes=(\d+)-(\d*)/.exec(range);
+    const start = Number(m?.[1] || 0), end = m?.[2] ? Math.min(Number(m[2]), size - 1) : size - 1;
+    res.writeHead(206, { 'Content-Range': `bytes ${start}-${end}/${size}`,
+      'Accept-Ranges': 'bytes', 'Content-Length': end - start + 1, 'Content-Type': mime });
+    fs.createReadStream(file, { start, end }).pipe(res);
+  } else {
+    res.writeHead(200, { 'Content-Length': size, 'Accept-Ranges': 'bytes', 'Content-Type': mime });
+    fs.createReadStream(file).pipe(res);
+  }
+});
+app.get('/api/lectures/:id/export/:format', async (req, res) => {
+  try {
+    const out = await exporters.exportLecture(req.params.id, req.params.format);
+    const mime = req.params.format === 'pdf' ? 'application/pdf'
+      : req.params.format === 'docx' ? 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+      : 'application/octet-stream';
+    res.setHeader('Content-Type', mime);
+    res.setHeader('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(path.basename(out))}`);
+    fs.createReadStream(out).pipe(res);
+  } catch (e) { res.status(400).json({ error: e.message }); }
+});
+
+/* ---------- text, revisions, sync review, range re-ASR ---------- */
+app.put('/api/lectures/:id/approved', (req, res) => {
+  try {
+    const text = String(req.body?.text ?? '');
+    const r = pipeline.applyApprovedText(req.params.id, text, req.body?.kind || 'manual', req.body?.note || {});
+    res.json({ ok: true, ...r });
+  } catch (e) { res.status(400).json({ error: e.message }); }
+});
+app.get('/api/lectures/:id/revisions', (req, res) => {
+  res.json(db.prepare('SELECT * FROM text_revisions WHERE lecture_id=? ORDER BY created_at DESC').all(req.params.id));
+});
+app.put('/api/lectures/:id/segments', (req, res) => {
+  try { res.json(pipeline.updateSegments(req.params.id, req.body?.segments || [])); }
+  catch (e) { res.status(400).json({ error: e.message }); }
+});
+app.get('/api/lectures/:id/sync/:format', (req, res) => {
+  try {
+    const f = req.params.format;
+    const lec = getLecture(req.params.id);
+    const body = f === 'json' ? JSON.stringify(exporters.buildSyncDocument(req.params.id), null, 2)
+      : f === 'srt' ? exporters.buildSrt(req.params.id)
+      : f === 'vtt' ? exporters.buildVtt(req.params.id) : null;
+    if (body === null) return res.status(400).json({ error: 'unknown format' });
+    res.setHeader('Content-Type', f === 'json' ? 'application/json' : 'text/plain; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent((lec?.title || 'transcript') + '.' + f)}`);
+    res.send(body);
+  } catch (e) { res.status(400).json({ error: e.message }); }
+});
+app.post('/api/lectures/:id/retranscribe', async (req, res) => {
+  try {
+    const segments = await enqueue(() => pipeline.retranscribeRange(
+      req.params.id, Number(req.body?.start_sec), Number(req.body?.end_sec)));
+    res.json({ segments });
+  } catch (e) { res.status(400).json({ error: e.message }); }
+});
+app.post('/api/lectures/:id/ai/format', async (req, res) => {
+  try {
+    const ts = getTextState(req.params.id);
+    const r = await nim.suggestFormat(ts.raw_text);
+    if (r.ok) {
+      db.prepare('UPDATE text_state SET formatted_text=? WHERE lecture_id=?').run(r.text, req.params.id);
+      rebuildSearchIndex();
+    }
+    res.json(r);
+  } catch (e) { res.status(502).json({ error: e.message }); }
+});
+app.post('/api/lectures/:id/ai/metadata', async (req, res) => {
+  try {
+    const lec = getLecture(req.params.id);
+    const r = await nim.suggestMetadata({ filename: path.basename(lec.original_path || ''), text: getTextState(lec.id).raw_text.slice(0, 4000) });
+    res.json(r);
+  } catch (e) { res.status(502).json({ error: e.message }); }
+});
+
+/* ---------- notes ---------- */
+app.get('/api/notes', (req, res) => {
+  const notes = (req.query.lecture_id ? getNotes(req.query.lecture_id) : getNotes()).map(serializeNote);
+  res.json(notes);
+});
+app.post('/api/notes', (req, res) => {
+  const lec = getLecture(req.body?.lecture_id);
+  if (!lec) return res.status(404).json({ error: 'lecture not found' });
+  const start = Math.max(0, Number(req.body?.start_sec) || 0);
+  const end = Math.max(start + 0.2, Number(req.body?.end_sec) || start + 1);
+  const id = uid(), ts = now();
+  db.prepare(`INSERT INTO notes (id, lecture_id, start_sec, end_sec, title, description, tags_json, category, origin, created_at, updated_at)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?)`).run(id, lec.id, start, end,
+    String(req.body?.title || '').trim(), String(req.body?.description || '').trim(),
+    JSON.stringify(req.body?.tags || []), String(req.body?.category || ''),
+    req.body?.origin || 'manual', ts, ts);
+  rebuildSearchIndex();
+  exporters.writeSyncFiles(lec.id);
+  res.status(201).json(serializeNote(db.prepare('SELECT * FROM notes WHERE id=?').get(id)));
+});
+app.patch('/api/notes/:id', (req, res) => {
+  const n = db.prepare('SELECT * FROM notes WHERE id=?').get(req.params.id);
+  if (!n) return res.status(404).json({ error: 'not found' });
+  const start = req.body?.start_sec !== undefined ? Math.max(0, Number(req.body.start_sec)) : n.start_sec;
+  const end = req.body?.end_sec !== undefined ? Math.max(start + 0.2, Number(req.body.end_sec)) : n.end_sec;
+  db.prepare(`UPDATE notes SET start_sec=?, end_sec=?, title=?, description=?, tags_json=?, category=?, origin=?, updated_at=? WHERE id=?`)
+    .run(start, end, req.body?.title ?? n.title, req.body?.description ?? n.description,
+      JSON.stringify(req.body?.tags ?? JSON.parse(n.tags_json || '[]')),
+      req.body?.category ?? n.category, req.body?.origin ?? n.origin, now(), n.id);
+  rebuildSearchIndex();
+  exporters.writeSyncFiles(n.lecture_id);
+  res.json(serializeNote(db.prepare('SELECT * FROM notes WHERE id=?').get(n.id)));
+});
+app.delete('/api/notes/:id', (req, res) => {
+  const n = db.prepare('SELECT * FROM notes WHERE id=?').get(req.params.id);
+  if (!n) return res.status(404).json({ error: 'not found' });
+  db.prepare('DELETE FROM notes WHERE id=?').run(n.id);
+  rebuildSearchIndex();
+  exporters.writeSyncFiles(n.lecture_id);
+  res.json({ ok: true });
+});
+app.post('/api/notes/:id/suggest', async (req, res) => {
+  try {
+    const n = db.prepare('SELECT * FROM notes WHERE id=?').get(req.params.id);
+    if (!n) return res.status(404).json({ error: 'not found' });
+    const segs = getSegments(n.lecture_id).filter(s => s.start_ms >= n.start_sec * 1000 && s.start_ms <= n.end_sec * 1000);
+    const r = await nim.suggestMetadata({ title: n.title, text: segs.map(s => s.text).join(' '), kind: 'note' });
+    if (r.ok) {
+      db.prepare('UPDATE notes SET title=?, description=?, tags_json=?, category=?, origin=\'ai\', updated_at=? WHERE id=?')
+        .run(r.title || n.title, r.description || n.description, JSON.stringify(r.tags || JSON.parse(n.tags_json || '[]')),
+          r.category || n.category, now(), n.id);
+      rebuildSearchIndex(); exporters.writeSyncFiles(n.lecture_id);
+    }
+    res.json(r);
+  } catch (e) { res.status(502).json({ error: e.message }); }
+});
+
+/* ---------- series ---------- */
+app.get('/api/series', (_req, res) => {
+  const rows = getSeries().map(s => ({ ...s, items: db.prepare(
+    'SELECT lecture_id, sort_order FROM series_items WHERE series_id=? ORDER BY sort_order').all(s.id) }));
+  res.json(rows);
+});
+app.post('/api/series', (req, res) => {
+  const id = uid(), ts = now();
+  const order = db.prepare('SELECT coalesce(max(sort_order), -1) + 1 n FROM series').get().n;
+  db.prepare('INSERT INTO series (id, title, description, sort_order, created_at, updated_at) VALUES (?,?,?,?,?,?)')
+    .run(id, String(req.body?.title || 'سلسلة جديدة'), String(req.body?.description || ''), order, ts, ts);
+  res.status(201).json(db.prepare('SELECT * FROM series WHERE id=?').get(id));
+});
+app.patch('/api/series/:id', (req, res) => {
+  const s = db.prepare('SELECT * FROM series WHERE id=?').get(req.params.id);
+  if (!s) return res.status(404).json({ error: 'not found' });
+  db.prepare('UPDATE series SET title=?, description=?, sort_order=?, updated_at=? WHERE id=?')
+    .run(req.body?.title ?? s.title, req.body?.description ?? s.description,
+      req.body?.sort_order ?? s.sort_order, now(), s.id);
+  res.json(db.prepare('SELECT * FROM series WHERE id=?').get(s.id));
+});
+app.delete('/api/series/:id', (req, res) => {
+  db.prepare('DELETE FROM series WHERE id=?').run(req.params.id); /* ON DELETE CASCADE removes links only */
+  res.json({ ok: true });
+});
+app.put('/api/series/:id/items', (req, res) => {
+  const ids = Array.isArray(req.body?.lecture_ids) ? req.body.lecture_ids : [];
+  db.exec('BEGIN');
+  try {
+    db.prepare('DELETE FROM series_items WHERE series_id=?').run(req.params.id);
+    const ins = db.prepare('INSERT OR IGNORE INTO series_items (series_id, lecture_id, sort_order) VALUES (?,?,?)');
+    ids.forEach((lid, i) => ins.run(req.params.id, lid, i));
+    db.exec('COMMIT');
+  } catch (e) { db.exec('ROLLBACK'); throw e; }
+  res.json({ ok: true, count: ids.length });
+});
+
+/* ---------- global search ---------- */
+app.get('/api/search', (req, res) => {
+  const result = search(req.query.q, { type: req.query.type || 'all' });
+  const enrich = result.lectures.map(l => {
+    const segs = getSegments(l.id);
+    const q = normalizeArabic(req.query.q || '');
+    const hit = segs.find(s => normalizeArabic(s.text).includes(q));
+    return { ...serializeLecture(l), hit_sec: hit ? hit.start_ms / 1000 : null, hit_text: hit?.text || l.snippet || '' };
+  });
+  res.json({ lectures: enrich, notes: result.notes.map(serializeNote) });
+});
+
+/* ---------- jobs & archive portability ---------- */
+app.get('/api/jobs', (_req, res) => res.json(db.prepare('SELECT * FROM jobs ORDER BY created_at DESC LIMIT 50').all()));
+app.get('/api/archive/export', async (_req, res) => {
+  try {
+    const out = path.join(exporters.BACKUPS_DIR, `huwayni-archive-${new Date().toISOString().slice(0, 10)}.zip`);
+    await exporters.exportArchiveZip(out);
+    res.setHeader('Content-Type', 'application/zip');
+    res.setHeader('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(path.basename(out))}`);
+    fs.createReadStream(out).pipe(res);
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+app.post('/api/archive/import', async (req, res) => {
+  const tmp = path.join(DATA_DIR, `import-${Date.now()}.zip`);
+  try {
+    await new Promise((resolve, reject) => {
+      const out = fs.createWriteStream(tmp);
+      req.pipe(out);
+      out.on('finish', resolve); out.on('error', reject); req.on('error', reject);
+    });
+    const result = await exporters.importArchiveZip(tmp, req.query.mode === 'replace' ? 'replace' : 'merge');
+    res.json(result);
+  } catch (e) { res.status(400).json({ error: e.message }); }
+  finally { try { fs.unlinkSync(tmp); } catch {} }
+});
+
+/* static client */
+const CLIENT_DIST = path.join(__dirname, '..', 'client', 'dist');
+if (fs.existsSync(CLIENT_DIST)) app.use(express.static(CLIENT_DIST));
+
+app.listen(PORT, '127.0.0.1', () => console.log(`أرشيف الحويني API on http://127.0.0.1:${PORT}`));

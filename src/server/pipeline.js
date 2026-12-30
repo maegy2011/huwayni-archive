@@ -1,0 +1,210 @@
+'use strict';
+const fs = require('node:fs');
+const path = require('node:path');
+const { spawnSync } = require('node:child_process');
+const { db, DATA_DIR, now, uid, getLecture, getTextState, rebuildSearchIndex,
+  getSetting, setSetting } = require('./db');
+const { sha256Text } = require('./crypto');
+const { writeSyncFiles } = require('./exporters');
+const nim = require('./nim');
+
+const ASR_WORKER = path.resolve(__dirname, '..', '..', 'scripts', 'asr-worker.js');
+/** Run ASR in a short-lived child so WASM memory (~120 MiB) is released after each job. */
+function runAsr(pcmPath) {
+  const r = spawnSync(process.execPath, ['--max-old-space-size=24', ASR_WORKER, pcmPath], {
+    encoding: 'utf8', maxBuffer: 32 * 1024 * 1024, timeout: 60 * 60 * 1000,
+  });
+  if (r.status !== 0) throw new Error(`tinyasr worker failed: ${(r.stderr || '').slice(-500)}`);
+  return JSON.parse(r.stdout);
+}
+
+function runFfmpeg(args) {
+  const r = spawnSync('ffmpeg', ['-y', '-v', 'error', ...args], { encoding: 'utf8', timeout: 30 * 60 * 1000 });
+  if (r.status !== 0) throw new Error(`ffmpeg failed: ${r.stderr?.slice(-500)}`);
+}
+function ffprobeDuration(file) {
+  const r = spawnSync('ffprobe', ['-v', 'error', '-show_entries', 'format=duration',
+    '-of', 'default=nw=1:nk=1', file], { encoding: 'utf8' });
+  return Number(r.stdout?.trim()) || 0;
+}
+function detectSilence(audioPath, minDur = 1.5) {
+  const r = spawnSync('ffmpeg', ['-v', 'info', '-i', audioPath,
+    '-af', `silencedetect=noise=-38dB:d=${minDur}`, '-f', 'null', '-'], { encoding: 'utf8', timeout: 30 * 60 * 1000 });
+  const out = (r.stderr || '') + (r.stdout || '');
+  const gaps = [];
+  let start = null;
+  for (const line of out.split('\n')) {
+    let m = line.match(/silence_start:\s*([\d.]+)/);
+    if (m) start = Number(m[1]);
+    m = line.match(/silence_end:\s*([\d.]+)/);
+    if (m && start !== null) { gaps.push({ start, end: Number(m[1]) }); start = null; }
+  }
+  return gaps;
+}
+
+function setJob(id, status, progress = 0, message = '', error = '') {
+  db.prepare(`UPDATE jobs SET status=?, progress=?, message=?, error=?, updated_at=? WHERE id=?`)
+    .run(status, progress, message, error, now(), id);
+}
+function makeJob(lectureId, kind) {
+  const id = uid();
+  db.prepare(`INSERT INTO jobs (id, lecture_id, kind, status, progress, message, error, created_at, updated_at)
+    VALUES (?, ?, ?, 'queued', 0, '', '', ?, ?)`).run(id, lectureId, kind, now(), now());
+  return id;
+}
+
+/** Full ingest pipeline for a finalized upload or imported media file. */
+async function processLecture(lectureId, opts = {}) {
+  const lec = getLecture(lectureId);
+  if (!lec) throw new Error('lecture not found');
+  const jobId = makeJob(lectureId, 'transcribe');
+  const mediaDir = path.join(DATA_DIR, 'media', lectureId);
+  fs.mkdirSync(mediaDir, { recursive: true });
+  const pcmPath = path.join(mediaDir, '_decode.f32');
+  try {
+    setJob(jobId, 'running', 0.05, 'probe');
+    const duration = ffprobeDuration(lec.original_path);
+    const audioPath = path.join(mediaDir, 'audio.opus');
+    setJob(jobId, 'running', 0.15, 'extract audio');
+    runFfmpeg(['-i', lec.original_path, '-vn', '-c:a', 'libopus', '-b:a', '64k', '-ac', '1', audioPath]);
+    setJob(jobId, 'running', 0.30, 'decode 16 kHz f32');
+    runFfmpeg(['-i', audioPath, '-f', 'f32le', '-ac', '1', '-ar', '16000', pcmPath]);
+    setJob(jobId, 'running', 0.38, 'detect silence');
+    const silence_gaps = detectSilence(audioPath);
+
+    setJob(jobId, 'running', 0.45, 'TinyASR ar');
+    const res = runAsr(pcmPath);
+    const segments = res.segments.map((s, idx) => ({
+      idx,
+      start_ms: Math.max(0, Math.round(s.start * 1000)),
+      end_ms: Math.max(0, Math.round(s.end * 1000)),
+      text: String(s.text || '').replace(/\n+/g, ' ').trim(),
+    })).filter(s => s.text);
+    const rawText = segments.map(s => s.text).join('\n');
+
+    db.prepare('DELETE FROM sync_segments WHERE lecture_id = ?').run(lectureId);
+    const insSeg = db.prepare('INSERT INTO sync_segments (lecture_id, idx, start_ms, end_ms, text) VALUES (?, ?, ?, ?, ?)');
+    for (const s of segments) insSeg.run(lectureId, s.idx, s.start_ms, s.end_ms, s.text);
+
+    setJob(jobId, 'running', 0.72, 'format');
+    let formatted = rawText;
+    let formatNote = 'tinypar';
+    const apiKey = nim.getStoredKey();
+    if (apiKey && rawText) {
+      try {
+        const fmt = await nim.suggestFormat(rawText, apiKey, nim.getStoredModel());
+        if (fmt.ok) { formatted = fmt.text; formatNote = 'ai_format_guarded'; }
+        else formatNote = `guard_rejected:${fmt.reason}`;
+      } catch (err) { formatNote = `nim_error:${err.message.slice(0, 120)}`; }
+    }
+    const rawHash = sha256Text(rawText);
+    const fmtHash = sha256Text(formatted);
+    db.prepare(`INSERT INTO text_state (lecture_id, raw_text, formatted_text, approved_text, revision_no, word_hash)
+      VALUES (?, ?, ?, ?, 1, ?)
+      ON CONFLICT(lecture_id) DO UPDATE SET raw_text=excluded.raw_text,
+        formatted_text=excluded.formatted_text, approved_text=excluded.approved_text,
+        revision_no=1, word_hash=excluded.word_hash`).run(lectureId, rawText, formatted, formatted, fmtHash);
+    db.prepare('DELETE FROM text_revisions WHERE lecture_id = ?').run(lectureId);
+    const insRev = db.prepare('INSERT INTO text_revisions (id, lecture_id, kind, before_hash, after_hash, diff_json, created_at) VALUES (?,?,?,?,?,?,?)');
+    insRev.run(uid(), lectureId, 'raw', '', rawHash, JSON.stringify({ words: segments.length }), now());
+    insRev.run(uid(), lectureId, formatNote.startsWith('ai_format') ? 'ai_format' : 'format_fallback',
+      rawHash, fmtHash, JSON.stringify({ note: formatNote }), now());
+
+    /* Title priority: user input -> filename -> AI suggestion. */
+    let title = opts.title || lec.title || '';
+    let description = opts.description || '';
+    if (!title) title = path.basename(lec.original_path || 'مادة', path.extname(lec.original_path || ''));
+    if (apiKey) {
+      try {
+        const meta = await nim.suggestMetadata({ filename: path.basename(lec.original_path || ''), title: opts.title ? '' : title, text: rawText.slice(0, 4000) });
+        if (meta.ok) {
+          if (!opts.title && meta.title) title = meta.title;
+          if (!opts.description && meta.description) description = meta.description;
+          if (meta.tags?.length && !JSON.parse(lec.tags_json || '[]').length)
+            db.prepare('UPDATE lectures SET tags_json=? WHERE id=?').run(JSON.stringify(meta.tags), lectureId);
+          if (meta.category && !lec.category)
+            db.prepare('UPDATE lectures SET category=? WHERE id=?').run(meta.category, lectureId);
+        }
+      } catch {}
+    }
+    db.prepare(`UPDATE lectures SET title=?, description=?, audio_path=?, duration_sec=?,
+      silence_gaps_json=?, media_state='full', updated_at=? WHERE id=?`)
+      .run(title, description, audioPath, duration || (segments.at(-1)?.end_ms || 0) / 1000,
+        JSON.stringify(silence_gaps), now(), lectureId);
+
+    setJob(jobId, 'running', 0.92, 'sync files & index');
+    db.prepare("UPDATE settings SET value='1' WHERE key='index_dirty'").run();
+    rebuildSearchIndex();
+    writeSyncFiles(lectureId);
+    setJob(jobId, 'done', 1, `ok · ${segments.length} segments · ${formatNote}`);
+    return { lectureId, title, segments: segments.length, duration, silence_gaps: silence_gaps.length, formatNote };
+  } catch (err) {
+    setJob(jobId, 'error', 0, '', err.message);
+    throw err;
+  } finally {
+    try { fs.unlinkSync(pcmPath); } catch {}
+  }
+}
+
+/** Re-transcribe only [startSec, endSec] (manual correction or partial transcription). */
+async function retranscribeRange(lectureId, startSec, endSec) {
+  const lec = getLecture(lectureId);
+  if (!lec) throw new Error('lecture not found');
+  const src = lec.audio_path || lec.original_path;
+  if (!src || !fs.existsSync(src)) throw new Error('audio is unavailable (text-only media state)');
+  const s = Math.max(0, Number(startSec));
+  const d = Math.max(0.2, Number(endSec) - s);
+  const tmp = path.join(DATA_DIR, 'media', lectureId, `_range_${Date.now()}.f32`);
+  try {
+    runFfmpeg(['-ss', String(s), '-i', src, '-t', String(d), '-vn', '-f', 'f32le', '-ac', '1', '-ar', '16000', tmp]);
+    const res = runAsr(tmp);
+    return res.segments.map(seg => ({
+      start_ms: Math.round((s + seg.start) * 1000),
+      end_ms: Math.round((s + seg.end) * 1000),
+      text: String(seg.text || '').replace(/\n+/g, ' ').trim(),
+    })).filter(seg => seg.text);
+  } finally { try { fs.unlinkSync(tmp); } catch {} }
+}
+
+/** Explicit user-approved text revision; raw_text is never modified. */
+function applyApprovedText(lectureId, newText, kind = 'manual', note = {}) {
+  const ts = getTextState(lectureId);
+  const beforeHash = sha256Text(ts.approved_text);
+  const afterHash = sha256Text(newText);
+  db.prepare('UPDATE text_state SET approved_text=?, revision_no=revision_no+1, word_hash=? WHERE lecture_id=?')
+    .run(newText, afterHash, lectureId);
+  db.prepare('INSERT INTO text_revisions (id, lecture_id, kind, before_hash, after_hash, diff_json, created_at) VALUES (?,?,?,?,?,?,?)')
+    .run(uid(), lectureId, kind, beforeHash, afterHash, JSON.stringify(note), now());
+  rebuildSearchIndex();
+  return { revision_no: ts.revision_no + 1, beforeHash, afterHash };
+}
+
+/** Sync review: validate monotonic non-overlapping timings, clamp to duration, regenerate files. */
+function updateSegments(lectureId, segments) {
+  const lec = getLecture(lectureId);
+  if (!lec) throw new Error('lecture not found');
+  const maxMs = Math.max(0, Math.round((lec.duration_sec || 0) * 1000));
+  let prev = 0;
+  const clean = segments.map((s, idx) => {
+    const start_ms = Math.max(0, Math.round(Number(s.start_ms) || 0));
+    let end_ms = Math.round(Number(s.end_ms) || start_ms + 100);
+    if (maxMs) end_ms = Math.min(end_ms, maxMs);
+    if (start_ms < prev) throw new Error(`segment ${idx} starts before previous segment ends`);
+    if (end_ms < start_ms) throw new Error(`segment ${idx} end < start`);
+    prev = end_ms;
+    return { idx, start_ms, end_ms, text: String(s.text || '').trim() };
+  });
+  db.prepare('DELETE FROM sync_segments WHERE lecture_id = ?').run(lectureId);
+  const ins = db.prepare('INSERT INTO sync_segments (lecture_id, idx, start_ms, end_ms, text) VALUES (?,?,?,?,?)');
+  for (const s of clean) ins.run(lectureId, s.idx, s.start_ms, s.end_ms, s.text);
+  db.prepare('INSERT INTO sync_revisions (id, lecture_id, diff_json, created_at) VALUES (?,?,?,?)')
+    .run(uid(), lectureId, JSON.stringify({ count: clean.length }), now());
+  rebuildSearchIndex();
+  writeSyncFiles(lectureId);
+  return { count: clean.length };
+}
+
+module.exports = {
+  processLecture, retranscribeRange, applyApprovedText, updateSegments,
+  ffprobeDuration, detectSilence, makeJob, setJob,
+};

@@ -1,0 +1,153 @@
+import React, { useEffect, useRef, useState } from 'react';
+import { KeyRound, RefreshCw, PlugZap, Download, Upload, Palette, Lock } from 'lucide-react';
+import { api, get, put, patch, url } from '../api';
+import { PRESETS, contrastRatio, hexToRgb, onColor } from '../utils';
+
+export default function SettingsScreen({ theme, setTheme, onToast, onDirty }) {
+  const [nim, setNim] = useState({ configured: false, masked: '', model: '' });
+  const [keyInput, setKeyInput] = useState('');
+  const [models, setModels] = useState([]);
+  const [modelQuery, setModelQuery] = useState('');
+  const [openList, setOpenList] = useState(false);
+  const [test, setTest] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [lockOn, setLockOn] = useState(false);
+  const [pass, setPass] = useState('');
+  const fileRef = useRef(null);
+
+  const load = () => Promise.all([get('/api/settings'), get('/api/nim/models').catch(() => ({ models: [] }))])
+    .then(([s, m]) => { setNim(s.nim); setModels(m.models || []); if (s.theme?.lock) setLockOn(true); });
+  useEffect(() => { load(); }, []);
+
+  const saveKey = async () => {
+    if (!keyInput.trim()) return;
+    const r = await put('/api/nim/key', { api_key: keyInput.trim() });
+    setNim(r); setKeyInput(''); onToast?.('حُفظ المفتاح مشفّراً على الجهاز');
+  };
+  const saveModel = async (model) => {
+    const r = await put('/api/nim/model', { model });
+    setNim(r); setOpenList(false); setModelQuery(''); onToast?.(`الموديل المختار: ${model}`);
+  };
+  const testConn = async () => {
+    setBusy(true);
+    try { setTest(await api('/api/nim/test', { method: 'POST', body: JSON.stringify({ api_key: keyInput.trim() || undefined }) })); }
+    catch (e) { setTest({ ok: false, error: e.message }); } finally { setBusy(false); }
+  };
+  const applyTheme = (next) => {
+    const t = { ...theme, ...next };
+    setTheme(t);
+    patch('/api/settings', { theme: t }).catch(() => {});
+  };
+  const setColor = (k, hex) => {
+    const rgb = hexToRgb(hex);
+    if (!rgb) return;
+    const paper = theme.mode === 'light' ? [250, 248, 243] : [28, 26, 22];
+    const ratio = contrastRatio(rgb, paper);
+    if (ratio < 3) { onToast?.('تحذير AA: اللون قريب جداً من الخلفية، اختر لوناً أوضح'); return; }
+    applyTheme({ [k]: hex, [`on_${k}`]: onColor(hex) });
+  };
+  const filtered = models.filter(m => m.toLowerCase().includes(modelQuery.toLowerCase()));
+  const importZip = async (file) => {
+    if (!file) return;
+    if (!confirm('استيراد الحزمة؟ سيُؤخذ نسخة احتياطية تلقائية قبل الاستيراد.')) return;
+    try {
+      const buf = await file.arrayBuffer();
+      const r = await api('/api/archive/import?mode=merge', { method: 'POST', body: buf, raw: true,
+        headers: { 'Content-Type': 'application/zip' } });
+      onToast?.(`تم الاستيراد بنجاح · نسخة الأمان: ${r.safety_backup?.split('/').pop()}`); onDirty?.();
+    } catch (e) { onToast?.(`فشل الاستيراد: ${e.message}`); }
+  };
+
+  return (
+    <div className="page" style={{ maxWidth: 820 }}>
+      <h1 style={{ fontSize: 'var(--text-xl)', fontWeight: 600, marginBlockEnd: 20 }}>الإعدادات</h1>
+
+      <section className="card" style={{ marginBlockEnd: 16 }}>
+        <div className="row" style={{ marginBlockEnd: 12 }}><KeyRound size={17} style={{ color: 'var(--olive)' }} /><h2 style={{ fontSize: 'var(--text-lg)', fontWeight: 600 }}>NVIDIA NIM</h2></div>
+        <div className="field"><label>مفتاح API (يُشفَّر محلياً ولا يُرسل للمتصفح)</label>
+          <div className="row"><input type="password" value={keyInput} onChange={e => setKeyInput(e.target.value)}
+            placeholder={nim.configured ? `${nim.masked} — اتركه فارغاً للإبقاء عليه` : 'nvapi-…'} style={{ flex: 1 }} />
+            <button className="btn sm primary" onClick={saveKey}>حفظ</button></div>
+        </div>
+        <div className="field"><label>النموذج — قائمة حية كاملة ({models.length})</label>
+          <div className="row wrap" style={{ gap: 6 }}>
+            <button className="btn sm" style={{ flex: 1, justifyContent: 'space-between' }} onClick={() => setOpenList(o => !o)}>
+              <span>{nim.model || 'اختر نموذجاً'}</span><span>▾</span>
+            </button>
+            <button className="icon-btn" title="تحديث القائمة الحية" onClick={async () => {
+              const m = await get('/api/nim/models?refresh=1'); setModels(m.models || []); onToast?.(`تحديث ${m.models?.length} نموذج`);
+            }}><RefreshCw size={16} /></button>
+          </div>
+          {openList && <div style={{ position: 'relative' }}>
+            <input className="mt-2" style={{ width: '100%' }} placeholder="ابحث في القائمة…" value={modelQuery} onChange={e => setModelQuery(e.target.value)} />
+            <div className="card" style={{ maxHeight: 240, overflowY: 'auto', padding: 4, marginBlockStart: 4 }}>
+              {filtered.map(m => <button key={m} className="nav-item" style={{ minHeight: 36, width: '100%', textAlign: 'right' }}
+                onClick={() => saveModel(m)}>{m}</button>)}
+              {modelQuery && !filtered.includes(modelQuery) && <button className="nav-item" style={{ minHeight: 36, width: '100%' }}
+                onClick={() => saveModel(modelQuery)}>استخدام «{modelQuery}» يدوياً</button>}
+            </div>
+          </div>}
+        </div>
+        <div className="row wrap"><button className="btn sm" onClick={testConn} disabled={busy}><PlugZap size={14} /> اختبار الاتصال</button>
+          {test && <span className={`small ${test.ok ? 'seal' : ''}`} style={{ color: test.ok ? undefined : 'var(--destructive)' }}>
+            {test.ok ? `✓ متصل · ${test.latency_ms}ms · ${test.model}` : `✗ ${test.error}`}
+          </span>}
+        </div>
+      </section>
+
+      <section className="card" style={{ marginBlockEnd: 16 }}>
+        <div className="row" style={{ marginBlockEnd: 12 }}><Palette size={17} style={{ color: 'var(--olive)' }} /><h2 style={{ fontSize: 'var(--text-lg)', fontWeight: 600 }}>المظهر والتخصيص</h2></div>
+        <div className="field"><label>وضع العرض</label>
+          <div className="row wrap" style={{ gap: 8 }}>
+            {[['dark', 'ليلي'], ['light', 'نهاري'], ['system', 'تلقائي']].map(([k, l]) =>
+              <button key={k} className={`chip ${theme.mode === k ? 'active' : ''}`} onClick={() => applyTheme({ mode: k })}>{l}</button>)}
+          </div>
+        </div>
+        <div className="field"><label>القوالب الجاهزة</label>
+          <div className="row wrap" style={{ gap: 8 }}>
+            {Object.entries(PRESETS).map(([k, p]) => <button key={k} className={`chip ${theme.preset === k ? 'active' : ''}`}
+              onClick={() => applyTheme({ preset: k, olive: p.olive, brass: p.brass, on_olive: onColor(p.olive) })}>
+              <span style={{ width: 10, height: 10, borderRadius: 99, background: p.olive }} />
+              <span style={{ width: 10, height: 10, borderRadius: 99, background: p.brass }} />{p.label}
+            </button>)}
+          </div>
+        </div>
+        <div className="row wrap" style={{ gap: 16 }}>
+          <div className="field"><label>لون السند (مع حارس AA)</label>
+            <input type="color" value={theme.olive || '#5f8a66'} onChange={e => setColor('olive', e.target.value)} style={{ width: 80, padding: 2 }} /></div>
+          <div className="field"><label>لون الطوابع الزمنية</label>
+            <input type="color" value={theme.brass || '#c59a54'} onChange={e => setColor('brass', e.target.value)} style={{ width: 80, padding: 2 }} /></div>
+          <div className="field"><label>حجم خط القراءة</label>
+            <div className="row" style={{ gap: 6 }}>{[['small', 'صغير'], ['medium', 'متوسط'], ['large', 'كبير']].map(([k, l]) =>
+              <button key={k} className={`chip ${(theme.reader || 'medium') === k ? 'active' : ''}`} onClick={() => applyTheme({ reader: k })}>{l}</button>)}</div>
+          </div>
+        </div>
+      </section>
+
+      <section className="card" style={{ marginBlockEnd: 16 }}>
+        <h2 style={{ fontSize: 'var(--text-lg)', fontWeight: 600, marginBlockEnd: 12 }}>النقل بضغطة واحدة</h2>
+        <div className="row wrap" style={{ gap: 8 }}>
+          <a className="btn" href={url('/api/archive/export')}><Download size={14} /> تصدير كافة البيانات (ZIP)</a>
+          <button className="btn" onClick={() => fileRef.current?.click()}><Upload size={14} /> استيراد حزمة</button>
+          <input ref={fileRef} type="file" accept=".zip,application/zip" hidden onChange={e => importZip(e.target.files?.[0])} />
+        </div>
+        <p className="small muted mt-2">يشمل قاعدة SQLite + الوسائط + الملاحظات + السلاسل + التوقيتات، مع تحقق SHA-256 ونسخة أمان تلقائية قبل الاستيراد.</p>
+      </section>
+
+      <section className="card">
+        <div className="row" style={{ marginBlockEnd: 12 }}><Lock size={17} style={{ color: 'var(--olive)' }} /><h2 style={{ fontSize: 'var(--text-lg)', fontWeight: 600 }}>القفل المحلي</h2></div>
+        <div className="row wrap">
+          <input type="password" value={pass} onChange={e => setPass(e.target.value)} placeholder="كلمة مرور محلية" style={{ flex: 1, minHeight: 40, paddingInline: 12, background: 'var(--paper-0)', border: '1px solid var(--sand-line)', borderRadius: 8 }} />
+          <button className="btn sm primary" onClick={async () => {
+            if (pass.length < 4) return onToast?.('كلمة المرور ٤ أحرف على الأقل');
+            await put('/api/settings/lock', { passphrase: pass }); setLockOn(true); setPass(''); onToast?.('فُعّل القفل المحلي');
+          }}>{lockOn ? 'تغيير كلمة المرور' : 'تفعيل القفل'}</button>
+          {lockOn && <button className="btn sm danger" onClick={async () => {
+            try { await api('/api/settings/lock', { method: 'DELETE', body: JSON.stringify({ passphrase: pass }) });
+              setLockOn(false); setPass(''); onToast?.('أُلغي القفل'); } catch (e) { onToast?.(e.message); }
+          }}>إلغاء القفل</button>}
+        </div>
+      </section>
+    </div>
+  );
+}

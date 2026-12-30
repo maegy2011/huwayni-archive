@@ -1,0 +1,11 @@
+{
+  "name": "أرشيف الحويني — للمحاضرات والخطب",
+  "short_name": "أرشيف الحويني",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#1c1a16",
+  "theme_color": "#1c1a16",
+  "lang": "ar",
+  "dir": "rtl",
+  "icons": []
+}

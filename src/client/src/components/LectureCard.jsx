@@ -1,0 +1,32 @@
+import React from 'react';
+import { Play, FileAudio, FileText, Video } from 'lucide-react';
+import SanadStrip from './SanadStrip';
+import { hms } from '../utils';
+
+export default function LectureCard({ lecture, onOpen }) {
+  const state = lecture.media_state;
+  return (
+    <article className="card lecture-card" onClick={() => onOpen(lecture.id)} tabIndex={0} role="button"
+      onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onOpen(lecture.id); } }}>
+      <div className="row between">
+        <span className="meta-line">
+          {state === 'full' ? <Video size={14} /> : state === 'audio_only' ? <FileAudio size={14} /> : <FileText size={14} />}
+          {lecture.category || 'مادة'} · <span className="num">{hms(lecture.duration_sec)}</span>
+        </span>
+        <span className="icon-btn" style={{ minWidth: 32, minHeight: 32 }} aria-label="فتح المادة"><Play size={16} /></span>
+      </div>
+      <div>
+        <h3>{lecture.title}</h3>
+        {lecture.description && <p className="desc mt-2">{lecture.description}</p>}
+      </div>
+      <div style={{ marginBlockStart: 'auto' }}>
+        <SanadStrip duration={lecture.duration_sec} position={lecture.last_position_sec}
+          notes={lecture.notes_preview || []} compact seal />
+        <div className="meta-line mt-2">
+          {(lecture.tags || []).slice(0, 3).map(t => <span key={t} className="chip" style={{ minHeight: 24, fontSize: '0.75rem' }}>{t}</span>)}
+          {lecture.last_position_sec > 5 && <span>أكمل من <span className="num">{hms(lecture.last_position_sec)}</span></span>}
+        </div>
+      </div>
+    </article>
+  );
+}

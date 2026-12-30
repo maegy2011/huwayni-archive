@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 580" role="img" aria-label="أرشيف الحويني">
+<defs><style>@font-face{font-family:'Kufam';src:url('../fonts/Kufam.ttf') format('truetype');font-weight:400 900}</style></defs>
+<rect width="900" height="580" rx="18" fill="#1c1a16"/>
+<rect x="28" y="28" width="844" height="524" fill="none" stroke="#5f8a66" stroke-width="2.5"/>
+<rect x="40" y="40" width="820" height="500" fill="none" stroke="#c59a54" stroke-width="1.2"/>
+<line x1="300" y1="281" x2="432" y2="281" stroke="#5f8a66" stroke-width="1.5"/>
+<polygon points="450,274 457,281 450,288 443,281" fill="#c59a54"/>
+<line x1="468" y1="281" x2="600" y2="281" stroke="#5f8a66" stroke-width="1.5"/>
+<text x="450" y="235" text-anchor="middle" font-family="Kufam" font-weight="700" font-size="98" fill="#c59a54">أَرْشِيف</text>
+<text x="450" y="410" text-anchor="middle" font-family="Kufam" font-weight="700" font-size="88" fill="#ece5d4">الْحُوَيْنِي</text>
+</svg>

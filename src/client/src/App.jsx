@@ -1,0 +1,153 @@
+import React, { useCallback, useEffect, useState } from 'react';
+import { BookOpen, Layers, StickyNote, Upload, Settings as SettingsIcon, Plus, Sun, Moon, Search, PanelLeftClose, PanelLeftOpen, Download } from 'lucide-react';
+import { get, patch, post, url } from './api';
+import Library from './screens/Library';
+import Lecture from './screens/Lecture';
+import SeriesScreen from './screens/SeriesScreen';
+import NotesScreen from './screens/NotesScreen';
+import Ingest from './screens/Ingest';
+import SettingsScreen from './screens/SettingsScreen';
+import { SearchOverlay } from './components/Sheets';
+import { onColor } from './utils';
+
+function BrandLogo() {
+  return <>
+    <img className="brand-logo brand-logo-dark" src="./brand/logo-mark-dark.png" alt="أرشيف الحويني" />
+    <img className="brand-logo brand-logo-light" src="./brand/logo-mark-light.png" alt="" aria-hidden="true" />
+  </>;
+}
+
+const NAV = [
+  { id: 'library', label: 'المكتبة', Icon: BookOpen },
+  { id: 'series', label: 'السلاسل', Icon: Layers },
+  { id: 'notes', label: 'الملاحظات', Icon: StickyNote },
+  { id: 'ingest', label: 'الرفع', Icon: Upload },
+  { id: 'settings', label: 'الإعدادات', Icon: SettingsIcon },
+];
+
+export default function App() {
+  const [route, setRoute] = useState({ screen: 'library', id: null, sec: null });
+  const [theme, setTheme] = useState({ mode: 'dark', preset: 'olive_brass', olive: '#5f8a66', brass: '#c59a54', reader: 'medium' });
+  const [collapsed, setCollapsed] = useState(false);
+  const [query, setQuery] = useState('');
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [toast, setToast] = useState('');
+  const [dirty, setDirty] = useState(0);
+  const [locked, setLocked] = useState(false);
+  const [lockPass, setLockPass] = useState('');
+  const [installEvent, setInstallEvent] = useState(null);
+
+  const notify = useCallback((msg) => { setToast(msg); setTimeout(() => setToast(''), 4200); }, []);
+  const openLecture = useCallback((id, sec = null) => setRoute({ screen: 'lecture', id, sec }), []);
+  const go = (screen) => setRoute({ screen, id: null, sec: null });
+
+  useEffect(() => {
+    get('/api/health').then(h => setLocked(!!h.locked)).catch(() => {});
+    get('/api/settings').then(s => { if (s.theme && Object.keys(s.theme).length) setTheme(t => ({ ...t, ...s.theme })); }).catch(() => {});
+  }, []);
+  useEffect(() => {
+    const prefersDark = window.matchMedia?.('(prefers-color-scheme: dark)').matches;
+    const mode = theme.mode === 'system' ? (prefersDark ? 'dark' : 'light') : theme.mode;
+    document.documentElement.dataset.theme = mode;
+    document.documentElement.dataset.reader = theme.reader || 'medium';
+    document.documentElement.style.setProperty('--olive', theme.olive);
+    document.documentElement.style.setProperty('--brass', theme.brass);
+    if (theme.on_olive) document.documentElement.style.setProperty('--on-olive', theme.on_olive);
+    else document.documentElement.style.setProperty('--on-olive', onColor(theme.olive));
+  }, [theme]);
+  useEffect(() => {
+    const onInstall = (e) => { e.preventDefault(); setInstallEvent(e); };
+    window.addEventListener('beforeinstallprompt', onInstall);
+    return () => window.removeEventListener('beforeinstallprompt', onInstall);
+  }, []);
+  useEffect(() => {
+    const onKey = (e) => {
+      if (e.key === '/' && !e.target.closest('input,textarea,[contenteditable]')) { e.preventDefault(); setSearchOpen(true); }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
+  const toggleMode = () => setTheme(t => ({ ...t, mode: t.mode === 'dark' ? 'light' : 'dark' }));
+  const inLecture = route.screen === 'lecture';
+
+  if (locked) return (
+    <div className="page" style={{ display: 'grid', placeItems: 'center', minHeight: '100dvh' }}>
+      <form className="card" style={{ width: '100%', maxWidth: 380 }} onSubmit={async e => {
+        e.preventDefault();
+        const r = await post('/api/lock/verify', { passphrase: lockPass });
+        if (r.ok) { setLocked(false); setLockPass(''); } else notify?.('كلمة المرور غير صحيحة');
+      }}>
+        <div className="brand" style={{ marginBlockEnd: 16 }}><BrandLogo /> أرشيف الحويني</div>
+        <div className="field"><label>كلمة المرور المحلية</label>
+          <input type="password" autoFocus value={lockPass} onChange={e => setLockPass(e.target.value)} /></div>
+        <button className="btn primary" style={{ width: '100%' }} type="submit">دخول</button>
+      </form>
+    </div>
+  );
+
+  return (
+    <div className={`app-shell ${collapsed ? 'collapsed' : ''}`}>
+      <aside className="sidebar" aria-label="القائمة الجانبية">
+        <div className="row between" style={{ marginBlockEnd: 12 }}>
+          <span className="brand"><BrandLogo />{collapsed ? '' : 'أرشيف الحويني'}</span>
+          <button className="icon-btn" onClick={() => setCollapsed(c => !c)} title="طيّ القائمة">
+            {collapsed ? <PanelLeftOpen size={16} /> : <PanelLeftClose size={16} />}
+          </button>
+        </div>
+        {NAV.map(({ id, label, Icon }) => (
+          <button key={id} className={`nav-item ${route.screen === id ? 'active' : ''}`} onClick={() => go(id)} title={label}>
+            <Icon size={18} /> {!collapsed && label}
+          </button>
+        ))}
+        <div className="sidebar-foot">
+          {!collapsed && <span>التفريغ محلي · TinyASR ar</span>}
+          <a className="nav-item" href={url('/api/archive/export')} title="نسخة احتياطية">
+            <Download size={16} /> {!collapsed && 'نسخة احتياطية'}
+          </a>
+        </div>
+      </aside>
+
+      <div style={{ minWidth: 0 }}>
+        <header className="header">
+          <button className="icon-btn" onClick={() => go('library')} title="المكتبة"><BrandLogo /></button>
+          <div className="brand" style={{ display: 'none' }}>أرشيف الحويني</div>
+          <div className="global-search">
+            <input value={query} onFocus={() => setSearchOpen(true)} onChange={e => { setQuery(e.target.value); setSearchOpen(true); }}
+              placeholder="ابحث في المتن والملاحظات والعنوان… (/)" aria-label="بحث شامل" />
+          </div>
+          <div className="header-actions">
+            {installEvent && <button className="icon-btn" title="تثبيت التطبيق" aria-label="تثبيت التطبيق"
+              onClick={async () => { await installEvent.prompt(); setInstallEvent(null); }}><Download size={18} /></button>}
+            <button className="icon-btn" onClick={toggleMode} title="تبديل ليلي/نهاري">
+              {theme.mode === 'dark' ? <Sun size={18} /> : <Moon size={18} />}
+            </button>
+            <button className="icon-btn" onClick={() => go('settings')} title="الإعدادات"><SettingsIcon size={18} /></button>
+          </div>
+        </header>
+
+        <main>
+          {route.screen === 'library' && <Library onOpen={openLecture} refreshKey={dirty} />}
+          {route.screen === 'lecture' && <Lecture id={route.id} initialSec={route.sec}
+            onBack={() => go('library')} onToast={notify} onDirty={() => setDirty(d => d + 1)} />}
+          {route.screen === 'series' && <SeriesScreen onOpen={openLecture} onToast={notify} onDirty={() => setDirty(d => d + 1)} />}
+          {route.screen === 'notes' && <NotesScreen onOpen={openLecture} onToast={notify} onDirty={() => setDirty(d => d + 1)} />}
+          {route.screen === 'ingest' && <Ingest onOpen={openLecture} onToast={notify} onDirty={() => setDirty(d => d + 1)} />}
+          {route.screen === 'settings' && <SettingsScreen theme={theme} setTheme={setTheme} onToast={notify} onDirty={() => setDirty(d => d + 1)} />}
+        </main>
+      </div>
+
+      {!inLecture && <button className="fab" onClick={() => go('ingest')} title="رفع مادة جديدة" aria-label="رفع مادة جديدة"><Plus size={24} /></button>}
+      {!inLecture && <nav className="bottom-nav" aria-label="شريط التنقل">
+        {NAV.filter(n => n.id !== 'ingest').map(({ id, label, Icon }) => (
+          <button key={id} className={`nav-item ${route.screen === id ? 'active' : ''}`} onClick={() => go(id)}>
+            <Icon size={19} /><span>{label}</span>
+          </button>
+        ))}
+      </nav>}
+
+      {searchOpen && <SearchOverlay query={query} onClose={() => setSearchOpen(false)} onOpen={openLecture} />}
+      {toast && <div className="toast" role="status">{toast}</div>}
+    </div>
+  );
+}

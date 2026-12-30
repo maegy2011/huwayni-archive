@@ -1,0 +1,25 @@
+{
+  "name": "huwayni-archive",
+  "version": "1.0.0",
+  "private": true,
+  "description": "أرشيف الحويني — للمحاضرات والخطب",
+  "scripts": {
+    "start": "node src/server/index.js",
+    "test:asr": "node scripts/test_asr.js",
+    "test:api": "node scripts/test_api.js",
+    "build:client": "npm --prefix src/client run build",
+    "build:client:lowmem": "npm --prefix src/client run build:lowmem",
+    "asr:worker": "node scripts/asr-worker.js",
+    "seed:fixture": "node scripts/seed_fixture.js"
+  },
+  "dependencies": {
+    "adm-zip": "^0.5.18",
+    "arabic-persian-reshaper": "^1.1.2",
+    "archiver": "^7.0.1",
+    "bidi-js": "^1.1.0",
+    "docx": "^9.22.0",
+    "express": "^5.3.0",
+    "pdfkit": "^0.21.0",
+    "yauzl": "^3.4.0"
+  }
+}

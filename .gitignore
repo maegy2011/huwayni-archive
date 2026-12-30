@@ -1,0 +1,30 @@
+# Runtime data (SQLite, master key, uploaded and stored media)
+data/
+
+# Generated deliverables and portable snapshots
+exports/
+backups/
+
+# Native TinyASR build artifacts and downloaded models
+native/target/
+native/models/
+*.tzf
+*.tzf.gz
+*.onnx
+*.onnx.gz
+*.tpar
+*.tpar.gz
+
+# Node / frontend
+node_modules/
+dist/
+build/
+.env
+.env.*
+*.log
+
+# Built client bundle (regenerate with npm run build:client:lowmem or Vite)
+src/client/dist/
+
+# Sparse upstream Rust checkout (we use the official prebuilt WASM)
+native/tinyasr-src/
