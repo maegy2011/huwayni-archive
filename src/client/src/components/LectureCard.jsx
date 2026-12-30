@@ -1,9 +1,9 @@
 import React from 'react';
-import { Play, FileAudio, FileText, Video } from 'lucide-react';
+import { Play, FileAudio, FileText, Video, Trash2 } from 'lucide-react';
 import SanadStrip from './SanadStrip';
 import { hms } from '../utils';
 
-export default function LectureCard({ lecture, onOpen }) {
+export default function LectureCard({ lecture, onOpen, onDelete }) {
   const state = lecture.media_state;
   return (
     <article className="card lecture-card" onClick={() => onOpen(lecture.id)} tabIndex={0} role="button"
@@ -13,7 +13,13 @@ export default function LectureCard({ lecture, onOpen }) {
           {state === 'full' ? <Video size={14} /> : state === 'audio_only' ? <FileAudio size={14} /> : <FileText size={14} />}
           {lecture.category || 'مادة'} · <span className="num">{hms(lecture.duration_sec)}</span>
         </span>
-        <span className="icon-btn" style={{ minWidth: 32, minHeight: 32 }} aria-label="فتح المادة"><Play size={16} /></span>
+        <div className="row" style={{ gap: 2 }}>
+          <span className="icon-btn" style={{ minWidth: 32, minHeight: 32 }} aria-label="فتح المادة"><Play size={16} /></span>
+          {onDelete && <button className="icon-btn" style={{ minWidth: 32, minHeight: 32, color: 'var(--destructive)' }}
+            title="حذف المادة وملفاتها" aria-label={`حذف ${lecture.title}`}
+            onClick={e => { e.stopPropagation(); onDelete(lecture); }}
+            onKeyDown={e => e.stopPropagation()}><Trash2 size={15} /></button>}
+        </div>
       </div>
       <div>
         <h3>{lecture.title}</h3>

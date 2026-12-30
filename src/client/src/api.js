@@ -21,5 +21,5 @@ export const get = (p) => api(p);
 export const post = (p, body) => api(p, { method: 'POST', body: JSON.stringify(body ?? {}) });
 export const put = (p, body) => api(p, { method: 'PUT', body: body instanceof Blob || typeof body === 'string' ? body : JSON.stringify(body ?? {}) });
 export const patch = (p, body) => api(p, { method: 'PATCH', body: JSON.stringify(body ?? {}) });
-export const del = (p) => api(p, { method: 'DELETE' });
+export const del = (p, body) => api(p, { method: 'DELETE', ...(body !== undefined ? { body: JSON.stringify(body) } : {}) });
 export const url = (p) => BASE + p;

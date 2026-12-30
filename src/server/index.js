@@ -62,6 +62,30 @@ function serializeNote(n) {
   return { ...n, tags: JSON.parse(n.tags_json || '[]') };
 }
 
+/** Destructive endpoints require an explicit confirmation token from the UI. */
+function confirmed(req, res) {
+  const token = req.body?.confirm ?? req.query?.confirm;
+  if (String(token) !== 'DELETE') {
+    res.status(400).json({ error: 'تأكيد الحذف مطلوب (confirm=DELETE)' });
+    return false;
+  }
+  return true;
+}
+/** Never touch anything outside DATA_DIR even if a DB path was tampered with. */
+function removeWithinData(target, removed) {
+  const abs = path.resolve(target);
+  if (abs === DATA_DIR || !abs.startsWith(DATA_DIR + path.sep)) return;
+  if (!fs.existsSync(abs)) return;
+  const stat = fs.statSync(abs);
+  if (stat.isDirectory()) {
+    for (const name of fs.readdirSync(abs)) removeWithinData(path.join(abs, name), removed);
+    fs.rmdirSync(abs);
+  } else {
+    fs.unlinkSync(abs);
+    removed.push(path.relative(DATA_DIR, abs));
+  }
+}
+
 /* ---------- health & settings ---------- */
 app.get('/api/health', (_req, res) => res.json({ ok: true, app: 'huwayni-archive', time: now(), locked: !!getSetting('lock_hash') }));
 function deriveLock(pass, salt) { return crypto.scryptSync(String(pass), salt, 32).toString('hex'); }
@@ -221,12 +245,30 @@ app.patch('/api/lectures/:id', (req, res) => {
   res.json(serializeLecture(getLecture(lec.id)));
 });
 app.delete('/api/lectures/:id', (req, res) => {
+  if (!confirmed(req, res)) return;
   const lec = getLecture(req.params.id);
   if (!lec) return res.status(404).json({ error: 'not found' });
-  db.prepare('DELETE FROM lectures WHERE id=?').run(lec.id);
-  try { fs.rmSync(path.join(DATA_DIR, 'media', lec.id), { recursive: true, force: true }); } catch {}
+  /* Cancel a queued/running ASR job for this lecture before removing its files. */
+  db.prepare("UPDATE jobs SET status='error', error='lecture deleted', updated_at=? WHERE lecture_id=? AND status IN ('queued','running')")
+    .run(now(), lec.id);
+  const removed = [];
+  try {
+    /* ON DELETE CASCADE clears text_state, text_revisions, sync_segments,
+       sync_revisions, notes and series_items; jobs + FTS are cleaned below. */
+    db.exec('BEGIN');
+    db.prepare('DELETE FROM jobs WHERE lecture_id=?').run(lec.id);
+    db.prepare('DELETE FROM lectures WHERE id=?').run(lec.id);
+    db.exec('COMMIT');
+  } catch (e) { db.exec('ROLLBACK'); return res.status(500).json({ error: e.message }); }
+  for (const target of [
+    path.join(DATA_DIR, 'media', lec.id),
+    path.join(DATA_DIR, 'exports', lec.id),
+    lec.original_path, lec.audio_path,
+  ]) {
+    if (target) { try { removeWithinData(target, removed); } catch (err) { console.error('delete file error', err.message); } }
+  }
   rebuildSearchIndex();
-  res.json({ ok: true });
+  res.json({ ok: true, deleted_id: lec.id, removed_files: removed.length, paths: removed });
 });
 app.post('/api/lectures/:id/progress', (req, res) => {
   const lec = getLecture(req.params.id);
@@ -378,6 +420,7 @@ app.patch('/api/notes/:id', (req, res) => {
   res.json(serializeNote(db.prepare('SELECT * FROM notes WHERE id=?').get(n.id)));
 });
 app.delete('/api/notes/:id', (req, res) => {
+  if (!confirmed(req, res)) return;
   const n = db.prepare('SELECT * FROM notes WHERE id=?').get(req.params.id);
   if (!n) return res.status(404).json({ error: 'not found' });
   db.prepare('DELETE FROM notes WHERE id=?').run(n.id);
@@ -423,6 +466,7 @@ app.patch('/api/series/:id', (req, res) => {
   res.json(db.prepare('SELECT * FROM series WHERE id=?').get(s.id));
 });
 app.delete('/api/series/:id', (req, res) => {
+  if (!confirmed(req, res)) return;
   db.prepare('DELETE FROM series WHERE id=?').run(req.params.id); /* ON DELETE CASCADE removes links only */
   res.json({ ok: true });
 });

@@ -61,9 +61,9 @@ export default function Ingest({ onOpen, onToast, onDirty }) {
         </button>
         <p className="small muted mt-2">رفع مجزّأ قابل للاستئناف بلا حد أقصى لحجم الملف · يُستخرج الصوت بـ Opus ويُحفظ مع التفريغ.</p>
         {state && <div className="mt-4">
-          <div className="row between small"><span>{file?.name}</span><span className="num">{pct}%</span></div>
+          <div className="row wrap between small"><span style={{ minWidth: 0, overflowWrap: 'anywhere' }}>{file?.name}</span><span className="num">{pct}%</span></div>
           <div className="sanad mt-2"><div className="sanad-fill" style={{ width: `${pct}%` }} /></div>
-          <div className="row mt-2" style={{ gap: 8 }}>
+          <div className="row wrap mt-2" style={{ gap: 8 }}>
             <button className="btn sm" onClick={() => { paused.current = true; }}><Pause size={13} /> إيقاف مؤقت</button>
             <button className="btn sm" onClick={resume}><Play size={13} /> استئناف</button>
             <button className="btn sm danger" onClick={cancel}><X size={13} /> إلغاء</button>
@@ -72,8 +72,8 @@ export default function Ingest({ onOpen, onToast, onDirty }) {
       </div>
       <h2 style={{ fontSize: 'var(--text-lg)', fontWeight: 600, marginBlockEnd: 10 }}>حالة المهام</h2>
       <div style={{ display: 'grid', gap: 8 }}>
-        {jobs.map(j => <div key={j.id} className="card row between">
-          <div><strong>{j.kind}</strong> <span className="small muted">· {j.message || j.status}</span>
+        {jobs.map(j => <div key={j.id} className="card row wrap between">
+          <div style={{ minWidth: 0, flex: '1 1 140px' }}><strong>{j.kind}</strong> <span className="small muted">· {j.message || j.status}</span>
             {j.error && <p className="small" style={{ color: 'var(--destructive)' }}>{j.error}</p>}</div>
           <div className="row"><span className="num small">{Math.round(j.progress * 100)}%</span>
             {j.status === 'done' ? <Check size={16} style={{ color: 'var(--seal)' }} /> : null}</div>

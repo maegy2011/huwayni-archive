@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { KeyRound, RefreshCw, PlugZap, Download, Upload, Palette, Lock } from 'lucide-react';
 import { api, get, put, patch, url } from '../api';
+import ConfirmDialog from '../components/ConfirmDialog';
 import { PRESETS, contrastRatio, hexToRgb, onColor } from '../utils';
 
 export default function SettingsScreen({ theme, setTheme, onToast, onDirty }) {
@@ -14,6 +15,10 @@ export default function SettingsScreen({ theme, setTheme, onToast, onDirty }) {
   const [lockOn, setLockOn] = useState(false);
   const [pass, setPass] = useState('');
   const fileRef = useRef(null);
+  const [importFile, setImportFile] = useState(null);
+  const [importing, setImporting] = useState(false);
+  const [unlockConfirm, setUnlockConfirm] = useState(false);
+  const [unlocking, setUnlocking] = useState(false);
 
   const load = () => Promise.all([get('/api/settings'), get('/api/nim/models').catch(() => ({ models: [] }))])
     .then(([s, m]) => { setNim(s.nim); setModels(m.models || []); if (s.theme?.lock) setLockOn(true); });
@@ -47,15 +52,17 @@ export default function SettingsScreen({ theme, setTheme, onToast, onDirty }) {
     applyTheme({ [k]: hex, [`on_${k}`]: onColor(hex) });
   };
   const filtered = models.filter(m => m.toLowerCase().includes(modelQuery.toLowerCase()));
-  const importZip = async (file) => {
-    if (!file) return;
-    if (!confirm('استيراد الحزمة؟ سيُؤخذ نسخة احتياطية تلقائية قبل الاستيراد.')) return;
+  const importZip = async () => {
+    if (!importFile || importing) return;
+    setImporting(true);
     try {
-      const buf = await file.arrayBuffer();
+      const buf = await importFile.arrayBuffer();
       const r = await api('/api/archive/import?mode=merge', { method: 'POST', body: buf, raw: true,
         headers: { 'Content-Type': 'application/zip' } });
+      setImportFile(null);
       onToast?.(`تم الاستيراد بنجاح · نسخة الأمان: ${r.safety_backup?.split('/').pop()}`); onDirty?.();
     } catch (e) { onToast?.(`فشل الاستيراد: ${e.message}`); }
+    finally { setImporting(false); }
   };
 
   return (
@@ -80,10 +87,10 @@ export default function SettingsScreen({ theme, setTheme, onToast, onDirty }) {
           </div>
           {openList && <div style={{ position: 'relative' }}>
             <input className="mt-2" style={{ width: '100%' }} placeholder="ابحث في القائمة…" value={modelQuery} onChange={e => setModelQuery(e.target.value)} />
-            <div className="card" style={{ maxHeight: 240, overflowY: 'auto', padding: 4, marginBlockStart: 4 }}>
-              {filtered.map(m => <button key={m} className="nav-item" style={{ minHeight: 36, width: '100%', textAlign: 'right' }}
+            <div className="card" style={{ maxHeight: 240, overflow: 'auto', padding: 4, marginBlockStart: 4, maxWidth: '100%' }}>
+              {filtered.map(m => <button key={m} className="nav-item" style={{ minHeight: 36, width: '100%', textAlign: 'right', whiteSpace: 'normal', overflowWrap: 'anywhere' }}
                 onClick={() => saveModel(m)}>{m}</button>)}
-              {modelQuery && !filtered.includes(modelQuery) && <button className="nav-item" style={{ minHeight: 36, width: '100%' }}
+              {modelQuery && !filtered.includes(modelQuery) && <button className="nav-item" style={{ minHeight: 36, width: '100%', whiteSpace: 'normal', overflowWrap: 'anywhere' }}
                 onClick={() => saveModel(modelQuery)}>استخدام «{modelQuery}» يدوياً</button>}
             </div>
           </div>}
@@ -129,7 +136,7 @@ export default function SettingsScreen({ theme, setTheme, onToast, onDirty }) {
         <div className="row wrap" style={{ gap: 8 }}>
           <a className="btn" href={url('/api/archive/export')}><Download size={14} /> تصدير كافة البيانات (ZIP)</a>
           <button className="btn" onClick={() => fileRef.current?.click()}><Upload size={14} /> استيراد حزمة</button>
-          <input ref={fileRef} type="file" accept=".zip,application/zip" hidden onChange={e => importZip(e.target.files?.[0])} />
+          <input ref={fileRef} type="file" accept=".zip,application/zip" hidden onChange={e => setImportFile(e.target.files?.[0] || null)} />
         </div>
         <p className="small muted mt-2">يشمل قاعدة SQLite + الوسائط + الملاحظات + السلاسل + التوقيتات، مع تحقق SHA-256 ونسخة أمان تلقائية قبل الاستيراد.</p>
       </section>
@@ -142,12 +149,27 @@ export default function SettingsScreen({ theme, setTheme, onToast, onDirty }) {
             if (pass.length < 4) return onToast?.('كلمة المرور ٤ أحرف على الأقل');
             await put('/api/settings/lock', { passphrase: pass }); setLockOn(true); setPass(''); onToast?.('فُعّل القفل المحلي');
           }}>{lockOn ? 'تغيير كلمة المرور' : 'تفعيل القفل'}</button>
-          {lockOn && <button className="btn sm danger" onClick={async () => {
-            try { await api('/api/settings/lock', { method: 'DELETE', body: JSON.stringify({ passphrase: pass }) });
-              setLockOn(false); setPass(''); onToast?.('أُلغي القفل'); } catch (e) { onToast?.(e.message); }
-          }}>إلغاء القفل</button>}
+          {lockOn && <button className="btn sm danger" onClick={() => setUnlockConfirm(true)}>إلغاء القفل</button>}
         </div>
       </section>
+      <ConfirmDialog open={!!importFile} title="استيراد الحزمة؟" danger={false}
+        message="سيُؤخذ نسخة احتياطية تلقائية قبل الاستيراد، وستُدمج المواد والملاحظات والسلاسل من الحزمة."
+        details={importFile?.name}
+        confirmLabel="بدء الاستيراد" busy={importing}
+        onConfirm={importZip} onClose={() => setImportFile(null)} />
+      <ConfirmDialog open={unlockConfirm} title="إلغاء القفل المحلي؟"
+        message="سيُزال قفل كلمة المرور عن هذا الأرشيف حتى يُعاد تفعيله."
+        requireText="إلغاء القفل" confirmLabel="إلغاء القفل" busy={unlocking}
+        onClose={() => setUnlockConfirm(false)}
+        onConfirm={async () => {
+          if (unlocking) return;
+          setUnlocking(true);
+          try {
+            await api('/api/settings/lock', { method: 'DELETE', body: JSON.stringify({ passphrase: pass }) });
+            setUnlockConfirm(false); setLockOn(false); setPass(''); onToast?.('أُلغي القفل');
+          } catch (e) { onToast?.(e.message); }
+          finally { setUnlocking(false); }
+        }} />
     </div>
   );
 }

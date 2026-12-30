@@ -1,10 +1,11 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { ArrowRight, ChevronDown, ChevronUp, Download, GitCompare, RefreshCw, SlidersHorizontal } from 'lucide-react';
+import { ArrowRight, ChevronDown, ChevronUp, Download, GitCompare, RefreshCw, SlidersHorizontal, Trash2 } from 'lucide-react';
 import { get, del, post } from '../api';
 import PlayerDeck from '../components/PlayerDeck';
 import BlockEditor, { SyncView } from '../components/BlockEditor';
 import NoteCard from '../components/NoteCard';
 import NoteEditorSheet from '../components/NoteEditorSheet';
+import ConfirmDialog from '../components/ConfirmDialog';
 import { DiffSheet, SyncReviewSheet, RetranscribeSheet, ExportSheet } from '../components/Sheets';
 
 export default function Lecture({ id, initialSec, onBack, onToast, onDirty }) {
@@ -15,6 +16,8 @@ export default function Lecture({ id, initialSec, onBack, onToast, onDirty }) {
   const [noteDraft, setNoteDraft] = useState(null);
   const [sheet, setSheet] = useState(null); // diff | sync | reasr | export
   const [notesOpen, setNotesOpen] = useState(false);
+  const [confirm, setConfirm] = useState(null); // { kind: 'lecture' | 'note', target }
+  const [deleting, setDeleting] = useState(false);
 
   const load = useCallback(() => get(`/api/lectures/${id}`).then(setData).catch(e => onToast?.(e.message)), [id, onToast]);
   useEffect(() => { load(); }, [load]);
@@ -30,9 +33,21 @@ export default function Lecture({ id, initialSec, onBack, onToast, onDirty }) {
   const notes = data.notes || [];
   const activeNote = notes.find(n => sec >= n.start_sec && sec <= n.end_sec) || null;
 
-  const removeNote = async (n) => {
-    if (!confirm('حذف هذه الملاحظة؟')) return;
-    await del(`/api/notes/${n.id}`); load(); onDirty?.();
+  const executeDelete = async () => {
+    if (!confirm || deleting) return;
+    setDeleting(true);
+    try {
+      if (confirm.kind === 'lecture') {
+        const r = await del(`/api/lectures/${confirm.target.id}`, { confirm: 'DELETE' });
+        onToast?.(`حُذفت المادة و${r.removed_files || 0} ملفات مرتبطة`);
+        setConfirm(null); onDirty?.(); onBack?.();
+      } else {
+        await del(`/api/notes/${confirm.target.id}`, { confirm: 'DELETE' });
+        onToast?.('حُذفت الملاحظة');
+        setConfirm(null); load(); onDirty?.();
+      }
+    } catch (e) { onToast?.(e.message); }
+    finally { setDeleting(false); }
   };
   const suggestNote = async (n) => {
     try { const r = await post(`/api/notes/${n.id}/suggest`); onToast?.(r.ok ? 'اقترح AI العنوان والوصف والوسوم' : (r.error || 'تعذّر الاقتراح')); load(); }
@@ -49,9 +64,11 @@ export default function Lecture({ id, initialSec, onBack, onToast, onDirty }) {
     <div className="page" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
       <div className="row between">
         <button className="btn sm" onClick={onBack}><ArrowRight size={14} /> المكتبة</button>
-        <div className="row" style={{ gap: 6 }}>
+        <div className="row wrap" style={{ gap: 6 }}>
           <button className="btn sm" onClick={() => setSheet('diff')}><GitCompare size={14} /> النسخ</button>
           <button className="btn sm" onClick={() => setSheet('export')}><Download size={14} /> التصدير</button>
+          <button className="btn sm danger" title="حذف المادة وكل ملفاتها" aria-label="حذف المادة"
+            onClick={() => setConfirm({ kind: 'lecture', target: data })}><Trash2 size={14} /> حذف</button>
         </div>
       </div>
       <div>
@@ -102,7 +119,7 @@ export default function Lecture({ id, initialSec, onBack, onToast, onDirty }) {
           <p className="small muted" style={{ marginBlockEnd: 12 }}>قائمة مطوية افتراضياً · اضغط على أي كارت للانتقال والتشغيل من بدايته</p>
           {notesOpen && <div style={{ display: 'grid', gap: 8 }}>
             {notes.map(n => <NoteCard key={n.id} note={n} active={activeNote?.id === n.id}
-              onPlay={playNote} onEdit={() => setNoteDraft(n)} onDelete={removeNote} onSuggest={suggestNote} />)}
+              onPlay={playNote} onEdit={() => setNoteDraft(n)} onDelete={t => setConfirm({ kind: 'note', target: t })} onSuggest={suggestNote} />)}
             {!notes.length && <p className="empty">لا ملاحظات بعد — استخدم زر «ابدأ ملاحظة» أثناء التشغيل</p>}
           </div>}
         </div>
@@ -123,6 +140,20 @@ export default function Lecture({ id, initialSec, onBack, onToast, onDirty }) {
       {sheet === 'sync' && <SyncReviewSheet lecture={data} onClose={() => setSheet(null)} onSaved={() => { load(); onDirty?.(); }} onToast={onToast} />}
       {sheet === 'reasr' && <RetranscribeSheet lecture={data} onClose={() => setSheet(null)} onSaved={() => { load(); onDirty?.(); }} onToast={onToast} />}
       {sheet === 'export' && <ExportSheet lecture={data} onClose={() => setSheet(null)} onToast={onToast} />}
+      <ConfirmDialog
+        open={!!confirm}
+        danger
+        title={confirm?.kind === 'lecture' ? 'حذف المادة نهائياً؟' : 'حذف الملاحظة؟'}
+        message={confirm?.kind === 'lecture'
+          ? 'سيُحذف المتن الأصلي والمعتمد، وكل الملاحظات، وملفات الصوت والفيديو وملفات التصدير المرتبطة. لا يمكن التراجع عن هذا الإجراء.'
+          : 'تُحذف الملاحظة نهائياً ويُحدَّث ملف المزامنة المرتبط بها.'}
+        details={confirm?.kind === 'lecture' ? confirm.target.title : (confirm?.target?.title || `ملاحظة عند ${Math.round(confirm?.target?.start_sec || 0)}ث`)}
+        requireText={confirm?.kind === 'lecture' ? 'حذف' : undefined}
+        confirmLabel={confirm?.kind === 'lecture' ? 'حذف المادة وملفاتها' : 'حذف الملاحظة'}
+        busy={deleting}
+        onConfirm={executeDelete}
+        onClose={() => setConfirm(null)}
+      />
     </div>
   );
 }

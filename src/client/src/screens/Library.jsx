@@ -1,13 +1,16 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { get } from '../api';
+import { del, get } from '../api';
 import LectureCard from '../components/LectureCard';
+import ConfirmDialog from '../components/ConfirmDialog';
 import { hms } from '../utils';
 
-export default function Library({ onOpen, refreshKey }) {
+export default function Library({ onOpen, refreshKey, onToast, onDirty }) {
   const [lectures, setLectures] = useState([]);
   const [series, setSeries] = useState([]);
   const [stats, setStats] = useState(null);
   const [filter, setFilter] = useState('all');
+  const [deleteTarget, setDeleteTarget] = useState(null);
+  const [deleting, setDeleting] = useState(false);
   useEffect(() => {
     Promise.all([get('/api/lectures'), get('/api/series'), get('/api/stats')])
       .then(([l, s, st]) => { setLectures(l); setSeries(s); setStats(st); }).catch(() => {});
@@ -52,10 +55,31 @@ export default function Library({ onOpen, refreshKey }) {
       {rows.map(([title, items]) => (
         <section key={title} style={{ marginBlockEnd: 28 }}>
           <div className="row-head"><h2>{title}</h2><span className="small muted">{items.length} مادة</span></div>
-          <div className="row-scroll">{items.map(l => <LectureCard key={l.id} lecture={l} onOpen={id => onOpen(id)} />)}</div>
+          <div className="row-scroll">{items.map(l => <LectureCard key={l.id} lecture={l} onOpen={id => onOpen(id)} onDelete={setDeleteTarget} />)}</div>
         </section>
       ))}
       {!rows.length && <div className="card empty">المكتبة فارغة — ارفع أول مادة صوتية أو مرئية لتبدأ</div>}
+      <ConfirmDialog
+        open={!!deleteTarget}
+        danger
+        title="حذف المادة نهائياً؟"
+        message="سيُحذف المتن الأصلي والمعتمد، وكل الملاحظات، وملفات الصوت والفيديو وملفات التصدير المرتبطة. لا يمكن التراجع."
+        details={deleteTarget?.title}
+        requireText="حذف"
+        confirmLabel="حذف المادة وملفاتها"
+        busy={deleting}
+        onClose={() => setDeleteTarget(null)}
+        onConfirm={async () => {
+          if (!deleteTarget || deleting) return;
+          setDeleting(true);
+          try {
+            const r = await del(`/api/lectures/${deleteTarget.id}`, { confirm: 'DELETE' });
+            onToast?.(`حُذفت المادة و${r.removed_files || 0} ملفات مرتبطة`);
+            setDeleteTarget(null); onDirty?.();
+          } catch (e) { onToast?.(e.message); }
+          finally { setDeleting(false); }
+        }}
+      />
     </div>
   );
 }

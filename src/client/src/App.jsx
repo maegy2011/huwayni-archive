@@ -62,17 +62,20 @@ export default function App() {
   }, []);
   useEffect(() => {
     const onKey = (e) => {
-      if (e.key === '/' && !e.target.closest('input,textarea,[contenteditable]')) { e.preventDefault(); setSearchOpen(true); }
+      if (e.key === 'Escape' && searchOpen) { setSearchOpen(false); setQuery(''); return; }
+      if (e.key === '/' && !(e.target instanceof Element && e.target.closest('input,textarea,[contenteditable]'))) {
+        e.preventDefault(); setSearchOpen(true);
+      }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, []);
+  }, [searchOpen]);
 
   const toggleMode = () => setTheme(t => ({ ...t, mode: t.mode === 'dark' ? 'light' : 'dark' }));
   const inLecture = route.screen === 'lecture';
 
   if (locked) return (
-    <div className="page" style={{ display: 'grid', placeItems: 'center', minHeight: '100dvh' }}>
+    <div className="page" style={{ display: 'grid', placeItems: 'center', alignContent: 'center', minHeight: 'calc(100dvh - env(safe-area-inset-top,0px) - env(safe-area-inset-bottom,0px))', paddingBlockEnd: 'var(--space-4)' }}>
       <form className="card" style={{ width: '100%', maxWidth: 380 }} onSubmit={async e => {
         e.preventDefault();
         const r = await post('/api/lock/verify', { passphrase: lockPass });
@@ -127,7 +130,7 @@ export default function App() {
         </header>
 
         <main>
-          {route.screen === 'library' && <Library onOpen={openLecture} refreshKey={dirty} />}
+          {route.screen === 'library' && <Library onOpen={openLecture} refreshKey={dirty} onToast={notify} onDirty={() => setDirty(d => d + 1)} />}
           {route.screen === 'lecture' && <Lecture id={route.id} initialSec={route.sec}
             onBack={() => go('library')} onToast={notify} onDirty={() => setDirty(d => d + 1)} />}
           {route.screen === 'series' && <SeriesScreen onOpen={openLecture} onToast={notify} onDirty={() => setDirty(d => d + 1)} />}
