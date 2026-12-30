@@ -52,8 +52,11 @@ export default function Lecture({ id, initialSec, onBack, onToast, onDirty }) {
     finally { setDeleting(false); }
   };
   const suggestNote = async (n) => {
-    try { const r = await post(`/api/notes/${n.id}/suggest`); onToast?.(r.ok ? 'اقترح AI العنوان والوصف والوسوم' : (r.error || 'تعذّر الاقتراح')); load(); }
-    catch (e) { onToast?.(e.message); }
+    try {
+      const r = await post(`/api/notes/${n.id}/suggest`);
+      onToast?.(r.ok ? 'اقترح AI العنوان والوصف والوسوم' : (r.error || 'تعذّر الاقتراح'));
+      if (r.ok) { load(); onDirty?.(); }
+    } catch (e) { onToast?.(e.message); }
   };
   const playNote = (n) => {
     const media = document.querySelector('.player video, .player audio');

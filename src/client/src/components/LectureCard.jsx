@@ -6,21 +6,27 @@ import { hms } from '../utils';
 
 export default function LectureCard({ lecture, onOpen, onDelete }) {
   const state = lecture.media_state;
+  const StateIcon = state === 'full' ? Video : state === 'audio_only' ? FileAudio : FileText;
   return (
-    <article className="card lecture-card" onClick={() => onOpen(lecture.id)} tabIndex={0} role="button"
-      onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onOpen(lecture.id); } }}>
+    <article className="card lecture-card" onClick={() => onOpen?.(lecture.id)} tabIndex={0} role="button"
+      aria-label={`فتح ${lecture.title}`}
+      onKeyDown={e => {
+        if (e.target !== e.currentTarget) return;
+        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onOpen?.(lecture.id); }
+      }}>
       <div className="cover-frame"><CoverImage src={lecture.cover_url} alt="" /></div>
       <div className="row between">
         <span className="meta-line">
-          {state === 'full' ? <Video size={14} /> : state === 'audio_only' ? <FileAudio size={14} /> : <FileText size={14} />}
+          <StateIcon size={14} aria-hidden="true" />
           {lecture.category || 'مادة'} · <span className="num">{hms(lecture.duration_sec)}</span>
         </span>
-        <div className="row" style={{ gap: 2 }}>
-          <span className="icon-btn" style={{ minWidth: 32, minHeight: 32 }} aria-label="فتح المادة"><Play size={16} /></span>
-          {onDelete && <button className="icon-btn" style={{ minWidth: 32, minHeight: 32, color: 'var(--destructive)' }}
+        <div className="row" style={{ gap: 2, flex: '0 0 auto' }}>
+          <span className="icon-btn" style={{ minWidth: 32, minHeight: 32 }} aria-hidden="true"><Play size={16} /></span>
+          {onDelete && <button type="button" className="icon-btn" style={{ minWidth: 32, minHeight: 32, color: 'var(--destructive)' }}
             title="حذف المادة وملفاتها" aria-label={`حذف ${lecture.title}`}
             onClick={e => { e.stopPropagation(); onDelete(lecture); }}
-            onKeyDown={e => e.stopPropagation()}><Trash2 size={15} /></button>}
+            onKeyDown={e => e.stopPropagation()}
+            onPointerDown={e => e.stopPropagation()}><Trash2 size={15} aria-hidden="true" /></button>}
         </div>
       </div>
       <div>

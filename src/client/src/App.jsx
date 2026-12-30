@@ -56,8 +56,8 @@ export default function App() {
     document.documentElement.dataset.reader = theme.reader || 'medium';
     document.documentElement.style.setProperty('--olive', theme.olive);
     document.documentElement.style.setProperty('--brass', theme.brass);
-    if (theme.on_olive) document.documentElement.style.setProperty('--on-olive', theme.on_olive);
-    else document.documentElement.style.setProperty('--on-olive', onColor(theme.olive));
+    document.documentElement.style.setProperty('--on-olive', theme.on_olive || onColor(theme.olive));
+    if (theme.on_brass) document.documentElement.style.setProperty('--on-brass', theme.on_brass);
   }, [theme]);
   /* Do not preventDefault() on beforeinstallprompt: let the browser show its native
      install banner directly (calling preventDefault without an immediate prompt()
@@ -80,8 +80,10 @@ export default function App() {
     <div className="page" style={{ display: 'grid', placeItems: 'center', alignContent: 'center', minHeight: 'calc(100dvh - env(safe-area-inset-top,0px) - env(safe-area-inset-bottom,0px))', paddingBlockEnd: 'var(--space-4)' }}>
       <form className="card" style={{ width: '100%', maxWidth: 380 }} onSubmit={async e => {
         e.preventDefault();
-        const r = await post('/api/lock/verify', { passphrase: lockPass });
-        if (r.ok) { setLocked(false); setLockPass(''); } else notify?.('كلمة المرور غير صحيحة');
+        try {
+          const r = await post('/api/lock/verify', { passphrase: lockPass });
+          if (r.ok) { setLocked(false); setLockPass(''); } else notify('كلمة المرور غير صحيحة');
+        } catch (e) { notify(e.message || 'تعذّر التحقق من كلمة المرور'); }
       }}>
         <div className="brand" style={{ marginBlockEnd: 16, whiteSpace: 'normal', fontSize: 'var(--text-md)', lineHeight: 1.45 }}><BrandLogo /> أرشيف الشيخ أبو إسحاق الحويني – رحمه الله</div>
         <div className="field"><label>كلمة المرور المحلية</label>

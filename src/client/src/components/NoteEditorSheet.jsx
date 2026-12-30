@@ -24,7 +24,9 @@ export default function NoteEditorSheet({ draft, lectureId, onClose, onSaved, on
     } catch (e) { onToast?.(e.message); } finally { setBusy(false); }
   };
   const suggest = async () => {
+    if (busy) return;
     if (!id) { onToast?.('احفظ الملاحظة أولاً ثم اطلب الاقتراح'); return; }
+    setBusy(true);
     try {
       const r = await post(`/api/notes/${id}/suggest`);
       if (r.ok) {
@@ -33,19 +35,20 @@ export default function NoteEditorSheet({ draft, lectureId, onClose, onSaved, on
         onSaved?.(); onToast?.('اقترح AI العنوان والوصف والوسوم');
       } else onToast?.(r.error || 'تعذّر الاقتراح');
     } catch (e) { onToast?.(e.message); }
+    finally { setBusy(false); }
   };
 
   return (
-    <div className="sheet-backdrop" onClick={e => e.target === e.currentTarget && onClose?.()}>
+    <div className="sheet-backdrop" onClick={e => e.target === e.currentTarget && !busy && onClose?.()}>
       <div className="sheet" role="dialog" aria-modal="true" aria-label="ملاحظة زمنية">
         <div className="sheet-head"><h2>{isNew ? 'ملاحظة جديدة' : 'تعديل الملاحظة'}</h2>
-          <button className="icon-btn" onClick={onClose} aria-label="إغلاق"><X size={18} /></button></div>
+          <button className="icon-btn" onClick={onClose} disabled={busy} aria-label="إغلاق"><X size={18} /></button></div>
         <div className="sheet-body">
           <div className="row wrap small muted" style={{ marginBlockEnd: 12 }}>
             <span>البداية <span className="num">{form.start_sec.toFixed(1)}ث</span></span>
             <span>النهاية <span className="num">{form.end_sec.toFixed(1)}ث</span></span>
             <span style={{ flex: '1 1 0' }} />
-            <button className="btn sm" onClick={suggest}><Sparkles size={13} /> اقتراح AI</button>
+            <button className="btn sm" onClick={suggest} disabled={busy}><Sparkles size={13} /> {busy ? 'جارٍ…' : 'اقتراح AI'}</button>
           </div>
           <div className="field"><label>العنوان</label><input value={form.title} onChange={e => set('title', e.target.value)} placeholder="عنوان مختصر للملاحظة" /></div>
           <div className="field"><label>الوصف</label><textarea value={form.description} onChange={e => set('description', e.target.value)} placeholder="وصف مختصر…" /></div>
@@ -54,7 +57,7 @@ export default function NoteEditorSheet({ draft, lectureId, onClose, onSaved, on
         </div>
         <div className="sheet-foot row wrap">
           <button className="btn primary" onClick={save} disabled={busy}><Save size={14} /> حفظ</button>
-          <button className="btn" onClick={onClose}>إلغاء</button>
+          <button className="btn" onClick={onClose} disabled={busy}>إلغاء</button>
         </div>
       </div>
     </div>

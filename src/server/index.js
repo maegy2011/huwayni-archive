@@ -128,6 +128,13 @@ function removeWithinData(target, removed) {
 /* ---------- health & settings ---------- */
 app.get('/api/health', (_req, res) => res.json({ ok: true, app: 'huwayni-archive', time: now(), locked: !!getSetting('lock_hash') }));
 function deriveLock(pass, salt) { return crypto.scryptSync(String(pass), salt, 32).toString('hex'); }
+function lockMatches(stored, pass) {
+  const [salt, hash] = String(stored || '').split(':');
+  const expected = Buffer.from(hash || '', 'hex');
+  if (!salt || expected.length !== 32) return false;
+  const actual = Buffer.from(deriveLock(pass, salt), 'hex');
+  return actual.length === expected.length && crypto.timingSafeEqual(actual, expected);
+}
 app.put('/api/settings/lock', (req, res) => {
   const pass = String(req.body?.passphrase || '');
   if (pass.length < 4) return res.status(400).json({ error: 'passphrase too short' });
@@ -136,15 +143,10 @@ app.put('/api/settings/lock', (req, res) => {
   res.json({ ok: true, locked: true });
 });
 app.post('/api/lock/verify', (req, res) => {
-  const stored = getSetting('lock_hash');
-  const [salt, hash] = String(stored || '').split(':');
-  const ok = !!salt && !!hash && crypto.timingSafeEqual(Buffer.from(hash, 'hex'), Buffer.from(deriveLock(req.body?.passphrase || '', salt), 'hex'));
-  res.json({ ok });
+  res.json({ ok: lockMatches(getSetting('lock_hash'), req.body?.passphrase || '') });
 });
 app.delete('/api/settings/lock', (req, res) => {
-  const stored = getSetting('lock_hash');
-  const [salt, hash] = String(stored || '').split(':');
-  if (!salt || deriveLock(req.body?.passphrase || '', salt) !== hash)
+  if (!lockMatches(getSetting('lock_hash'), req.body?.passphrase || ''))
     return res.status(403).json({ error: 'passphrase mismatch' });
   db.prepare("DELETE FROM settings WHERE key='lock_hash'").run();
   res.json({ ok: true, locked: false });
@@ -266,7 +268,8 @@ app.get('/api/lectures', (req, res) => {
   if (req.query.category) rows = rows.filter(l => l.category === req.query.category);
   if (req.query.media_state) rows = rows.filter(l => l.media_state === req.query.media_state);
   if (req.query.continue) rows = rows.filter(l => l.last_position_sec > 5 && l.last_position_sec < l.duration_sec - 5);
-  res.json(rows.map(l => serializeLecture(l)));
+  const noteStmt = db.prepare('SELECT id, title, start_sec, end_sec FROM notes WHERE lecture_id=? ORDER BY start_sec LIMIT 8');
+  res.json(rows.map(l => ({ ...serializeLecture(l), notes_preview: noteStmt.all(l.id) })));
 });
 app.get('/api/lectures/:id', (req, res) => {
   const lec = getLecture(req.params.id);
@@ -544,7 +547,8 @@ app.post('/api/notes/:id/suggest', async (req, res) => {
   try {
     const n = db.prepare('SELECT * FROM notes WHERE id=?').get(req.params.id);
     if (!n) return res.status(404).json({ error: 'not found' });
-    const segs = getSegments(n.lecture_id).filter(s => s.start_ms >= n.start_sec * 1000 && s.start_ms <= n.end_sec * 1000);
+    const segs = getSegments(n.lecture_id).filter(s =>
+      s.start_ms < n.end_sec * 1000 && s.end_ms > n.start_sec * 1000);
     const r = await nim.suggestMetadata({ title: n.title, text: segs.map(s => s.text).join(' '), kind: 'note' });
     if (r.ok) {
       db.prepare('UPDATE notes SET title=?, description=?, tags_json=?, category=?, origin=\'ai\', updated_at=? WHERE id=?')
@@ -583,14 +587,19 @@ app.delete('/api/series/:id', (req, res) => {
   res.json({ ok: true });
 });
 app.put('/api/series/:id/items', (req, res) => {
-  const ids = Array.isArray(req.body?.lecture_ids) ? req.body.lecture_ids : [];
+  const series = db.prepare('SELECT id FROM series WHERE id=?').get(req.params.id);
+  if (!series) return res.status(404).json({ error: 'series not found' });
+  const raw = Array.isArray(req.body?.lecture_ids) ? req.body.lecture_ids : [];
+  const ids = [...new Set(raw.map(String))];
+  const exists = db.prepare('SELECT id FROM lectures WHERE id=?');
+  for (const lid of ids) if (!exists.get(lid)) return res.status(400).json({ error: `مادة غير موجودة: ${lid}` });
   db.exec('BEGIN');
   try {
     db.prepare('DELETE FROM series_items WHERE series_id=?').run(req.params.id);
     const ins = db.prepare('INSERT OR IGNORE INTO series_items (series_id, lecture_id, sort_order) VALUES (?,?,?)');
     ids.forEach((lid, i) => ins.run(req.params.id, lid, i));
     db.exec('COMMIT');
-  } catch (e) { db.exec('ROLLBACK'); throw e; }
+  } catch (e) { db.exec('ROLLBACK'); return res.status(500).json({ error: e.message }); }
   res.json({ ok: true, count: ids.length });
 });
 
@@ -634,5 +643,9 @@ app.post('/api/archive/import', async (req, res) => {
 /* static client */
 const CLIENT_DIST = path.join(__dirname, '..', 'client', 'dist');
 if (fs.existsSync(CLIENT_DIST)) app.use(express.static(CLIENT_DIST));
+app.use((err, _req, res, _next) => {
+  console.error('API error:', err.message);
+  res.status(500).json({ error: err.message || 'internal error' });
+});
 
 app.listen(PORT, '127.0.0.1', () => console.log(`أرشيف الشيخ أبو إسحاق الحويني – رحمه الله API on http://127.0.0.1:${PORT}`));

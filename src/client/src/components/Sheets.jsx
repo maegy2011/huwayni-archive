@@ -317,34 +317,49 @@ export function CoverSheet({ lecture, onClose, onSaved, onToast }) {
 }
 
 /** Searchable multi-select picker for adding lectures to a series. */
+const normalizePickerArabic = (input) => String(input || '')
+  .replace(/[\u064B-\u065F\u0670\u06D6-\u06ED\u0640]/g, '')
+  .replace(/[أإآٱ]/g, 'ا')
+  .replace(/ة/g, 'ه')
+  .replace(/ى/g, 'ي')
+  .replace(/ؤ/g, 'و')
+  .replace(/ئ/g, 'ي')
+  .toLowerCase();
+
 export function SeriesPickerSheet({ series, lectures, onClose, onSaved, onToast }) {
   const [q, setQ] = useState('');
   const [selected, setSelected] = useState([]);
   const [busy, setBusy] = useState(false);
   const existing = new Set((series.items || []).map(i => i.lecture_id));
-  const term = q.trim();
+  const term = normalizePickerArabic(q.trim());
   const candidates = lectures.filter(l => !existing.has(l.id) && (!term ||
-    (l.title || '').includes(term) || (l.description || '').includes(term) ||
-    (l.category || '').includes(term) || (l.tags || []).some(t => t.includes(term))));
+    normalizePickerArabic(l.title).includes(term) ||
+    normalizePickerArabic(l.description).includes(term) ||
+    normalizePickerArabic(l.category).includes(term) ||
+    (Array.isArray(l.tags) ? l.tags : []).some(t => normalizePickerArabic(t).includes(term))));
   const toggle = id => setSelected(s => s.includes(id) ? s.filter(x => x !== id) : [...s, id]);
   const save = async () => {
     if (!selected.length || busy) return;
+    const count = selected.length;
+    const title = series.title;
     setBusy(true);
     try {
-      await put(`/api/series/${series.id}/items`, {
-        lecture_ids: [...(series.items || []).map(i => i.lecture_id), ...selected],
-      });
-      onToast?.(`أُضيفت ${selected.length} مادة إلى «${series.title}»`);
+      const ids = [...(series.items || []).map(i => i.lecture_id)];
+      const seen = new Set(ids);
+      for (const id of selected) if (!seen.has(id)) { seen.add(id); ids.push(id); }
+      await put(`/api/series/${series.id}/items`, { lecture_ids: ids });
+      onToast?.(`أُضيفت ${count} مادة إلى «${title}»`);
       onSaved?.(); onClose?.();
     } catch (e) { onToast?.(e.message); }
     finally { setBusy(false); }
   };
   return (
-    <Backdrop onClose={onClose}>
-      <Head title={`إضافة مواد إلى «${series.title}»`} onClose={onClose} />
+    <Backdrop onClose={busy ? () => {} : onClose}>
+      <Head title={`إضافة مواد إلى «${series.title}»`} onClose={busy ? () => {} : onClose} />
       <div className="sheet-body">
-        <div className="field"><label>بحث في العنوان والوصف والتصنيف والوسوم</label>
-          <input value={q} onChange={e => setQ(e.target.value)} placeholder="اكتب للبحث…" aria-label="بحث المواد" autoFocus />
+        <div className="field"><label htmlFor="series-picker-search">بحث في العنوان والوصف والتصنيف والوسوم</label>
+          <input id="series-picker-search" value={q} onChange={e => setQ(e.target.value)}
+            aria-label="بحث المواد" autoFocus disabled={busy} />
         </div>
         <div className="row wrap between small muted" style={{ marginBlockEnd: 8 }}>
           <span>{candidates.length} مادة متاحة</span><span>المحدد: {selected.length}</span>
@@ -352,7 +367,8 @@ export function SeriesPickerSheet({ series, lectures, onClose, onSaved, onToast 
         <div style={{ display: 'grid', gap: 6 }}>
           {candidates.map(l => (
             <label key={l.id} className="picker-row">
-              <input type="checkbox" checked={selected.includes(l.id)} onChange={() => toggle(l.id)} />
+              <input type="checkbox" checked={selected.includes(l.id)} disabled={busy}
+                onChange={() => toggle(l.id)} aria-label={`تحديد ${l.title}`} />
               <span style={{ minWidth: 0, flex: 1, overflowWrap: 'anywhere' }}>
                 <strong>{l.title}</strong>
                 <span className="small muted" style={{ display: 'block' }}>{l.category || 'مادة'} · <span className="num">{hms(l.duration_sec)}</span></span>
