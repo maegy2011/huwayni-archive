@@ -8,6 +8,152 @@ import { PRESETS, contrastRatio, hexToRgb, onColor } from '../utils';
 const MAX_SHEIKH_IMAGE_BYTES = 20 * 1024 * 1024;
 const ALLOWED_IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/webp', 'image/gif'];
 
+/** Scoped layout rules: tokens only, no theme.css edits. Unlayered so they extend @layer components. */
+const SETTINGS_CSS = `
+.stg-screen{--stg-touch:calc(var(--space-10) + var(--space-1));--stg-max:calc(var(--measure) * 1.5);
+  --stg-list-max:calc(var(--space-12) * 5);--stg-preset-min:calc(var(--space-10) * 3);
+  --stg-swatch-min:calc(var(--space-10) * 4);--stg-tile-min:calc(var(--space-10) * 5);
+  --stg-action-min:calc(var(--space-10) * 5);
+  display:flex;flex-direction:column;gap:var(--space-5);max-width:var(--stg-max);
+  width:100%;margin-inline:auto;min-width:0}
+.stg-head{display:flex;flex-wrap:wrap;align-items:flex-end;justify-content:space-between;gap:var(--space-3);
+  padding-block-end:var(--space-4);border-block-end:1px solid var(--sand-line-subtle);min-width:0}
+.stg-title-wrap{display:flex;flex-direction:column;gap:var(--space-1);min-width:0;flex:1 1 var(--space-12)}
+.stg-kicker{display:inline-flex;align-items:center;gap:var(--space-2);font-size:var(--text-sm);
+  font-weight:500;color:var(--ink-2)}
+.stg-kicker::before{content:'';width:var(--space-4);height:1px;background:var(--brass);flex:0 0 auto}
+.stg-head h1{font-size:var(--text-2xl);font-weight:600;line-height:1.4;color:var(--ink-1)}
+.stg-sub{font-size:var(--text-sm);color:var(--ink-2);line-height:var(--leading-reading);max-width:var(--measure)}
+.stg-stack{display:flex;flex-direction:column;gap:var(--space-5);min-width:0;max-width:100%}
+.stg-card{padding:var(--space-5);display:flex;flex-direction:column;gap:var(--space-4);min-width:0;max-width:100%}
+.stg-card-head{display:flex;align-items:flex-start;gap:var(--space-3);padding-block-end:var(--space-4);
+  border-block-end:1px solid var(--sand-line-subtle);min-width:0}
+.stg-card-icon{display:inline-grid;place-items:center;flex:0 0 auto;width:var(--space-10);height:var(--space-10);
+  border-radius:var(--radius-pill);color:var(--olive);background:color-mix(in oklch,var(--olive) 12%,transparent);
+  border:1px solid color-mix(in oklch,var(--olive) 28%,transparent)}
+.stg-card-title-wrap{display:flex;flex-direction:column;gap:var(--space-2);min-width:0;flex:1 1 var(--space-12)}
+.stg-card-title{display:inline-flex;align-items:center;gap:var(--space-3);font-size:var(--text-xl);
+  font-weight:600;line-height:1.4;color:var(--ink-1);max-width:100%}
+.stg-card-title::before{content:'';width:var(--space-1);height:var(--space-6);border-radius:var(--radius-pill);
+  background:var(--brass);flex:0 0 auto}
+.stg-card-desc{font-size:var(--text-sm);color:var(--ink-2);line-height:var(--leading-reading);max-width:var(--measure)}
+.stg-card-body{display:flex;flex-direction:column;gap:var(--space-4);min-width:0;max-width:100%}
+.stg-block{display:flex;flex-direction:column;gap:var(--space-3);padding:var(--space-4);min-width:0;max-width:100%;
+  background:var(--paper-0);border:1px solid var(--sand-line-subtle);border-radius:var(--radius-control)}
+.stg-block-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:var(--space-2);min-width:0}
+.stg-block-label{display:inline-flex;align-items:center;gap:var(--space-2);font-size:var(--text-sm);
+  font-weight:600;color:var(--ink-1);min-width:0;overflow-wrap:anywhere}
+.stg-block-label::before{content:'';width:var(--space-3);height:1px;background:var(--brass);flex:0 0 auto}
+.stg-hint{font-size:var(--text-sm);color:var(--ink-2);line-height:var(--leading-reading);max-width:var(--measure)}
+.stg-note{display:flex;padding:var(--space-3) var(--space-4);min-width:0;max-width:100%;
+  background:var(--paper-0);border:1px solid var(--sand-line-subtle);
+  border-inline-start:var(--space-1) solid var(--brass);border-radius:var(--radius-control);
+  font-size:var(--text-sm);color:var(--ink-2);line-height:var(--leading-reading)}
+.stg-count-pill,.stg-status-pill{display:inline-flex;align-items:center;gap:var(--space-1);
+  min-height:var(--space-6);padding-inline:var(--space-2);border-radius:var(--radius-pill);
+  border:1px solid var(--sand-line);background:var(--paper-1);
+  font-size:var(--text-sm);color:var(--ink-2);white-space:nowrap;max-width:100%}
+.stg-status-pill.on{color:var(--olive);border-color:color-mix(in oklch,var(--olive) 42%,transparent);
+  background:color-mix(in oklch,var(--olive) 12%,transparent);font-weight:500}
+.stg-card .field{margin-block-end:0;gap:var(--space-2)}
+.stg-card .field label{color:var(--ink-2)}
+.stg-card .btn,.stg-card .chip,.stg-card .icon-btn{min-height:var(--stg-touch)}
+.stg-card .btn.sm{min-height:var(--stg-touch);padding-inline:var(--space-4)}
+.stg-card input:not([type=color]):not([type=file]){min-height:var(--stg-touch)}
+.stg-card input[type=file]{min-height:var(--stg-touch);max-width:100%;padding:var(--space-2) var(--space-3);
+  background:var(--paper-0);border:1px solid var(--sand-line);border-radius:var(--radius-control);
+  font-size:var(--text-sm);color:var(--ink-1)}
+.stg-row{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-2);min-width:0;max-width:100%}
+.stg-row-grow{flex:1 1 calc(var(--space-10) * 4);min-width:0}
+.stg-choice-row{display:flex;flex-wrap:wrap;gap:var(--space-2);min-width:0;max-width:100%}
+.stg-choice-row .chip{flex:1 1 auto;padding-inline:var(--space-4);color:var(--ink-1);font-weight:500}
+.stg-choice-row .chip.active{font-weight:600}
+.stg-preset-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,var(--stg-preset-min)),1fr));
+  gap:var(--space-2);min-width:0;max-width:100%}
+.stg-preset{width:100%;justify-content:flex-start;padding-inline:var(--space-3);color:var(--ink-1);font-weight:500}
+.stg-preset.active{font-weight:600}
+.stg-swatch-pair{display:inline-flex;align-items:center;gap:var(--space-1);flex:0 0 auto}
+.stg-swatch-dot{width:var(--space-3);height:var(--space-3);border-radius:var(--radius-pill);flex:0 0 auto;
+  border:1px solid var(--sand-line-subtle)}
+.stg-custom-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,var(--stg-swatch-min)),1fr));
+  gap:var(--space-4);min-width:0;max-width:100%}
+.stg-swatch{display:flex;flex-direction:column;gap:var(--space-2);min-width:0}
+.stg-swatch label,.stg-swatch-label{font-size:var(--text-sm);font-weight:500;color:var(--ink-2)}
+.stg-color-input{width:100%;min-height:var(--stg-touch);padding:var(--space-1);background:var(--paper-0);
+  border:1px solid var(--sand-line);border-radius:var(--radius-control);cursor:pointer}
+.stg-swatch-value{font-size:var(--text-sm);color:var(--ink-2);direction:ltr;unicode-bidi:isolate}
+.stg-model-trigger{display:inline-flex;align-items:center;justify-content:space-between;gap:var(--space-3);
+  flex:1 1 calc(var(--space-10) * 4);min-height:var(--stg-touch);padding-inline:var(--space-4);
+  border:1px solid var(--sand-line);border-radius:var(--radius-control);background:var(--paper-1);
+  color:var(--ink-1);font-size:var(--text-sm);font-weight:500;text-align:start;overflow-wrap:anywhere}
+.stg-model-trigger:hover{border-color:var(--olive);color:var(--olive)}
+.stg-model-trigger .stg-chevron{flex:0 0 auto;color:var(--ink-2)}
+.stg-model-search{display:flex;flex-direction:column;gap:var(--space-2);min-width:0;max-width:100%}
+.stg-model-list{display:flex;flex-direction:column;gap:var(--space-1);padding:var(--space-2);
+  max-height:min(var(--stg-list-max),40dvh);overflow-y:auto;overscroll-behavior:contain;
+  background:var(--paper-1);border:1px solid var(--sand-line);border-radius:var(--radius-control);min-width:0}
+.stg-model-option{display:flex;align-items:center;justify-content:space-between;gap:var(--space-2);
+  width:100%;min-height:var(--stg-touch);padding:var(--space-2) var(--space-3);text-align:start;
+  border:1px solid transparent;border-radius:var(--radius-control);color:var(--ink-1);
+  font-size:var(--text-sm);line-height:1.5;white-space:normal;overflow-wrap:anywhere}
+.stg-model-option:hover{background:color-mix(in oklch,var(--olive) 12%,transparent);color:var(--olive)}
+.stg-model-option.active{color:var(--olive);border-color:color-mix(in oklch,var(--olive) 45%,transparent);
+  background:color-mix(in oklch,var(--olive) 14%,transparent);font-weight:600}
+.stg-model-option.manual{margin-block-start:var(--space-1);border-style:dashed;
+  border-color:color-mix(in oklch,var(--brass) 45%,var(--sand-line));color:var(--ink-1)}
+.stg-model-check{color:var(--olive);flex:0 0 auto}
+.stg-test-row{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-3);min-width:0;max-width:100%}
+.stg-test{display:inline-flex;align-items:center;gap:var(--space-2);min-height:var(--stg-touch);
+  max-width:100%;padding:var(--space-2) var(--space-3);border-radius:var(--radius-control);
+  font-size:var(--text-sm);line-height:1.5;overflow-wrap:anywhere}
+.stg-test.ok{color:var(--seal);border:1px solid color-mix(in oklch,var(--seal) 35%,transparent);
+  background:color-mix(in oklch,var(--seal) 10%,transparent)}
+.stg-test.bad{color:var(--destructive);border:1px solid color-mix(in oklch,var(--destructive) 35%,transparent);
+  background:color-mix(in oklch,var(--destructive) 10%,transparent)}
+.stg-actions{display:flex;flex-wrap:wrap;gap:var(--space-3);min-width:0;max-width:100%}
+.stg-actions .btn{flex:1 1 var(--stg-action-min)}
+.stg-sheikh-form{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-2);min-width:0;max-width:100%}
+.stg-sheikh-form input{flex:1 1 calc(var(--space-10) * 3);min-width:0}
+.stg-sheikh-form input[type=file]{flex:1 1 calc(var(--space-10) * 4)}
+.stg-sheikh-form .btn{flex:0 0 auto}
+.stg-gallery{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,var(--stg-tile-min)),1fr));
+  gap:var(--space-2);min-width:0;max-width:100%}
+.stg-tile{display:flex;align-items:center;gap:var(--space-3);min-height:var(--space-12);min-width:0;
+  padding:var(--space-2);background:var(--paper-0);border:1px solid var(--sand-line-subtle);
+  border-radius:var(--radius-control)}
+.stg-tile-cover{width:var(--stg-touch);height:var(--stg-touch);border-radius:var(--radius-control);
+  object-fit:cover;flex:0 0 auto;border:1px solid var(--sand-line-subtle)}
+.stg-tile-name{flex:1 1 auto;min-width:0;font-size:var(--text-sm);font-weight:500;color:var(--ink-1);
+  overflow-wrap:anywhere}
+.stg-tile-actions{flex:0 0 auto;display:flex;align-items:center;gap:var(--space-1)}
+.stg-state{display:flex;flex-direction:column;align-items:center;gap:var(--space-3);
+  padding:var(--space-8) var(--space-5);text-align:center;background:var(--paper-0);
+  border:1px dashed var(--sand-line-strong);border-radius:var(--radius-control);
+  max-width:var(--measure);width:100%;margin-inline:auto}
+.stg-state-icon{width:var(--space-12);height:var(--space-12);border-radius:var(--radius-pill);
+  display:grid;place-items:center;color:var(--olive);background:color-mix(in oklch,var(--olive) 12%,transparent);
+  border:1px solid color-mix(in oklch,var(--olive) 28%,transparent);flex:0 0 auto}
+.stg-state-title{font-size:var(--text-md);font-weight:600;color:var(--ink-1)}
+.stg-state-sub{font-size:var(--text-sm);color:var(--ink-2);line-height:var(--leading-reading);max-width:var(--measure)}
+.stg-lock-row{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-2);min-width:0;max-width:100%}
+.stg-lock-row input{flex:1 1 calc(var(--space-10) * 4);min-width:0}
+@media(max-width:480px){
+  .stg-head h1{font-size:var(--text-xl)}
+  .stg-card{padding:var(--space-4)}
+  .stg-block{padding:var(--space-3)}
+  .stg-sheikh-form input,.stg-sheikh-form input[type=file],.stg-sheikh-form .btn{flex:1 1 100%}
+  .stg-gallery{grid-template-columns:minmax(0,1fr)}
+  .stg-choice-row .chip{flex:1 1 calc(50% - var(--space-2))}
+  .stg-state{padding:var(--space-6) var(--space-4)}
+}
+@media(max-height:480px){
+  .stg-screen,.stg-stack{gap:var(--space-3)}
+  .stg-card{gap:var(--space-3)}
+  .stg-model-list{max-height:min(var(--stg-list-max),30dvh)}
+  .stg-state{padding:var(--space-5)}
+}
+`;
+
 export default function SettingsScreen({ theme, setTheme, onToast, onDirty }) {
   const [nim, setNim] = useState({ configured: false, masked: '', model: '' });
   const [keyInput, setKeyInput] = useState('');
@@ -148,116 +294,237 @@ export default function SettingsScreen({ theme, setTheme, onToast, onDirty }) {
   };
 
   return (
-    <div className="page" style={{ maxWidth: 820 }}>
-      <h1 style={{ fontSize: 'var(--text-xl)', fontWeight: 600, marginBlockEnd: 20 }}>الإعدادات</h1>
+    <div className="page stg-screen">
+      <style>{SETTINGS_CSS}</style>
 
-      <section className="card" style={{ marginBlockEnd: 16 }}>
-        <div className="row" style={{ marginBlockEnd: 12 }}><KeyRound size={17} style={{ color: 'var(--olive)' }} /><h2 style={{ fontSize: 'var(--text-lg)', fontWeight: 600 }}>NVIDIA NIM</h2></div>
-        <div className="field"><label htmlFor="nim-key">مفتاح API (يُشفَّر محلياً ولا يُرسل للمتصفح)</label>
-          <div className="row"><input id="nim-key" type="password" autoComplete="new-password" dir="ltr" value={keyInput}
-            onChange={e => setKeyInput(e.target.value)}
-            placeholder={nim.configured ? `${nim.masked} — اتركه فارغاً للإبقاء عليه` : 'nvapi-…'} style={{ flex: 1 }} />
-            <button className="btn sm primary" onClick={saveKey} disabled={!keyInput.trim() || savingKey}>حفظ</button></div>
+      <header className="stg-head">
+        <div className="stg-title-wrap">
+          <span className="stg-kicker">مكتبة علم بمنطق السند</span>
+          <h1>الإعدادات</h1>
+          <p className="stg-sub">مفتاح النموذج، المظهر، نسخ الأرشيف، صور الشيوخ، والقفل المحلي</p>
         </div>
-        <div className="field"><label>النموذج — قائمة حية كاملة ({models.length})</label>
-          <div className="row wrap" style={{ gap: 6 }}>
-            <button className="btn sm" style={{ flex: 1, justifyContent: 'space-between' }} aria-expanded={openList}
-              onClick={() => setOpenList(o => !o)} disabled={!!savingModel}>
-              <span>{savingModel ? `جارٍ الاختيار: ${savingModel}` : (nim.model || 'اختر نموذجاً')}</span><span>▾</span>
-            </button>
-            <button className="icon-btn" type="button" title="تحديث القائمة الحية" aria-label="تحديث القائمة الحية"
-              onClick={refreshModels} disabled={refreshingModels}><RefreshCw size={16} /></button>
-          </div>
-          {openList && <div style={{ position: 'relative', maxWidth: '100%' }}>
-            <input className="mt-2" style={{ width: '100%' }} placeholder="ابحث في القائمة…" aria-label="ابحث في القائمة"
-              value={modelQuery} onChange={e => setModelQuery(e.target.value)} />
-            <div className="card" style={{ maxHeight: 240, overflow: 'auto', padding: 4, marginBlockStart: 4, maxWidth: '100%' }}>
-              {filtered.map(m => <button key={m} className="nav-item" style={{ minHeight: 36, width: '100%', textAlign: 'right', whiteSpace: 'normal', overflowWrap: 'anywhere' }}
-                disabled={!!savingModel} onClick={() => saveModel(m)}>{m}</button>)}
-              {!filtered.length && <p className="small muted" style={{ paddingInline: 8 }}>لا نتائج مطابقة.</p>}
-              {modelQuery.trim() && !filtered.includes(modelQuery.trim()) && <button className="nav-item" style={{ minHeight: 36, width: '100%', whiteSpace: 'normal', overflowWrap: 'anywhere' }}
-                disabled={!!savingModel} onClick={() => saveModel(modelQuery.trim())}>استخدام «{modelQuery.trim()}» يدوياً</button>}
+      </header>
+
+      <div className="stg-stack">
+        <section className="card stg-card" aria-labelledby="stg-nim-title">
+          <header className="stg-card-head">
+            <span className="stg-card-icon" aria-hidden="true"><KeyRound size={18} /></span>
+            <div className="stg-card-title-wrap">
+              <h2 id="stg-nim-title" className="stg-card-title">NVIDIA NIM</h2>
+              <p className="stg-card-desc">مفتاح مُشفَّر محلياً، قائمة نماذج حية كاملة، واختبار اتصال فعلي</p>
             </div>
-          </div>}
-        </div>
-        <div className="row wrap"><button className="btn sm" onClick={testConn} disabled={busy}><PlugZap size={14} /> اختبار الاتصال</button>
-          {test && <span className={`small ${test.ok ? 'seal' : ''}`} style={{ color: test.ok ? undefined : 'var(--destructive)' }}>
-            {test.ok ? `✓ متصل · ${test.latency_ms}ms · ${test.model}` : `✗ ${test.error}`}
-          </span>}
-        </div>
-      </section>
+          </header>
+          <div className="stg-card-body">
+            <div className="stg-block">
+              <div className="stg-block-head">
+                <label htmlFor="nim-key" className="stg-block-label">مفتاح API</label>
+                {nim.configured && <span className="stg-status-pill on">✓ مفتاح محفوظ</span>}
+              </div>
+              <p className="stg-hint">يُشفَّر محلياً ولا يُرسل للمتصفح</p>
+              <div className="stg-row">
+                <input id="nim-key" type="password" autoComplete="new-password" dir="ltr" value={keyInput}
+                  onChange={e => setKeyInput(e.target.value)}
+                  placeholder={nim.configured ? `${nim.masked} — اتركه فارغاً للإبقاء عليه` : 'nvapi-…'} className="stg-row-grow" />
+                <button className="btn primary" onClick={saveKey} disabled={!keyInput.trim() || savingKey}>حفظ</button>
+              </div>
+            </div>
 
-      <section className="card" style={{ marginBlockEnd: 16 }}>
-        <div className="row" style={{ marginBlockEnd: 12 }}><Palette size={17} style={{ color: 'var(--olive)' }} /><h2 style={{ fontSize: 'var(--text-lg)', fontWeight: 600 }}>المظهر والتخصيص</h2></div>
-        <div className="field"><label>وضع العرض</label>
-          <div className="row wrap" style={{ gap: 8 }}>
-            {[['dark', 'ليلي'], ['light', 'نهاري'], ['system', 'تلقائي']].map(([k, l]) =>
-              <button key={k} className={`chip ${theme.mode === k ? 'active' : ''}`} onClick={() => applyTheme({ mode: k })}>{l}</button>)}
+            <div className="stg-block">
+              <div className="stg-block-head">
+                <span className="stg-block-label">النموذج</span>
+                <span className="stg-count-pill">قائمة حية · <span className="num">{models.length}</span> نموذج</span>
+              </div>
+              <div className="stg-row">
+                <button className="stg-model-trigger" aria-expanded={openList}
+                  aria-controls={openList ? 'stg-model-list' : undefined}
+                  onClick={() => setOpenList(o => !o)} disabled={!!savingModel}>
+                  <span>{savingModel ? `جارٍ الاختيار: ${savingModel}` : (nim.model || 'اختر نموذجاً')}</span>
+                  <span className="stg-chevron" aria-hidden="true">▾</span>
+                </button>
+                <button className="icon-btn" type="button" title="تحديث القائمة الحية" aria-label="تحديث القائمة الحية"
+                  onClick={refreshModels} disabled={refreshingModels}><RefreshCw size={16} aria-hidden="true" /></button>
+              </div>
+              {openList && <div className="stg-model-search">
+                <div className="stg-block-head">
+                  <label htmlFor="stg-model-query" className="stg-block-label">تصفية القائمة</label>
+                  <span className="small" style={{ color: 'var(--ink-2)' }}><span className="num">{filtered.length}</span> مطابقة</span>
+                </div>
+                <input id="stg-model-query" value={modelQuery} placeholder="ابحث في القائمة…" aria-label="ابحث في القائمة"
+                  onChange={e => setModelQuery(e.target.value)} />
+                <div id="stg-model-list" className="stg-model-list" role="group" aria-label="قائمة النماذج">
+                  {filtered.map(m => <button key={m}
+                    className={`stg-model-option ${m === nim.model ? 'active' : ''}`}
+                    aria-current={m === nim.model ? 'true' : undefined}
+                    disabled={!!savingModel} onClick={() => saveModel(m)}>
+                    <span>{m}</span>
+                    {m === nim.model && <span className="stg-model-check" aria-hidden="true">✓</span>}
+                  </button>)}
+                  {!filtered.length && <p className="stg-hint" style={{ paddingInline: 'var(--space-3)' }}>لا نتائج مطابقة.</p>}
+                  {modelQuery.trim() && !filtered.includes(modelQuery.trim()) && <button
+                    className="stg-model-option manual" disabled={!!savingModel}
+                    onClick={() => saveModel(modelQuery.trim())}>استخدام «{modelQuery.trim()}» يدوياً</button>}
+                </div>
+              </div>}
+            </div>
+
+            <div className="stg-test-row">
+              <button className="btn" onClick={testConn} disabled={busy}><PlugZap size={16} aria-hidden="true" /> اختبار الاتصال</button>
+              {test && <span className={`stg-test ${test.ok ? 'ok' : 'bad'}`} role="status">
+                {test.ok ? `✓ متصل · ${test.latency_ms}ms · ${test.model}` : `✗ ${test.error}`}
+              </span>}
+            </div>
           </div>
-        </div>
-        <div className="field"><label>القوالب الجاهزة</label>
-          <div className="row wrap" style={{ gap: 8 }}>
-            {Object.entries(PRESETS).map(([k, p]) => <button key={k} className={`chip ${theme.preset === k ? 'active' : ''}`}
-              onClick={() => applyTheme({ preset: k, olive: p.olive, brass: p.brass, on_olive: onColor(p.olive), on_brass: onColor(p.brass) })}>
-              <span style={{ width: 10, height: 10, borderRadius: 99, background: p.olive }} />
-              <span style={{ width: 10, height: 10, borderRadius: 99, background: p.brass }} />{p.label}
-            </button>)}
+        </section>
+
+        <section className="card stg-card" aria-labelledby="stg-theme-title">
+          <header className="stg-card-head">
+            <span className="stg-card-icon" aria-hidden="true"><Palette size={18} /></span>
+            <div className="stg-card-title-wrap">
+              <h2 id="stg-theme-title" className="stg-card-title">المظهر والتخصيص</h2>
+              <p className="stg-card-desc">وضع العرض، القوالب الجاهزة، وحارس تباين AA للألوان المخصّصة</p>
+            </div>
+          </header>
+          <div className="stg-card-body">
+            <div className="stg-block">
+              <div className="stg-block-head"><span className="stg-block-label">وضع العرض</span></div>
+              <div className="stg-choice-row">
+                {[['dark', 'ليلي'], ['light', 'نهاري'], ['system', 'تلقائي']].map(([k, l]) =>
+                  <button key={k} className={`chip ${theme.mode === k ? 'active' : ''}`}
+                    aria-pressed={theme.mode === k} onClick={() => applyTheme({ mode: k })}>{l}</button>)}
+              </div>
+            </div>
+
+            <div className="stg-block">
+              <div className="stg-block-head"><span className="stg-block-label">القوالب الجاهزة</span></div>
+              <div className="stg-preset-grid">
+                {Object.entries(PRESETS).map(([k, p]) => <button key={k}
+                  className={`chip stg-preset ${theme.preset === k ? 'active' : ''}`}
+                  aria-pressed={theme.preset === k}
+                  onClick={() => applyTheme({ preset: k, olive: p.olive, brass: p.brass, on_olive: onColor(p.olive), on_brass: onColor(p.brass) })}>
+                  <span className="stg-swatch-pair" aria-hidden="true">
+                    <span className="stg-swatch-dot" style={{ background: p.olive }} />
+                    <span className="stg-swatch-dot" style={{ background: p.brass }} />
+                  </span>
+                  <span>{p.label}</span>
+                </button>)}
+              </div>
+            </div>
+
+            <div className="stg-block">
+              <div className="stg-block-head"><span className="stg-block-label">تخصيص الألوان</span></div>
+              <p className="stg-hint">حارس AA يرفض الألوان القريبة من الخلفية ويضبط لون النص تلقائياً</p>
+              <div className="stg-custom-grid">
+                <div className="stg-swatch">
+                  <label htmlFor="theme-olive" className="stg-swatch-label">لون السند (مع حارس AA)</label>
+                  <input id="theme-olive" type="color" className="stg-color-input"
+                    value={theme.olive || '#5f8a66'} onChange={e => setColor('olive', e.target.value)} />
+                  <span className="stg-swatch-value num">{(theme.olive || '#5f8a66').toUpperCase()}</span>
+                </div>
+                <div className="stg-swatch">
+                  <label htmlFor="theme-brass" className="stg-swatch-label">لون الطوابع الزمنية</label>
+                  <input id="theme-brass" type="color" className="stg-color-input"
+                    value={theme.brass || '#c59a54'} onChange={e => setColor('brass', e.target.value)} />
+                  <span className="stg-swatch-value num">{(theme.brass || '#c59a54').toUpperCase()}</span>
+                </div>
+              </div>
+              <span className="stg-block-label">حجم خط القراءة</span>
+              <div className="stg-choice-row">
+                {[['small', 'صغير'], ['medium', 'متوسط'], ['large', 'كبير']].map(([k, l]) =>
+                  <button key={k} className={`chip ${(theme.reader || 'medium') === k ? 'active' : ''}`}
+                    aria-pressed={(theme.reader || 'medium') === k}
+                    onClick={() => applyTheme({ reader: k })}>{l}</button>)}
+              </div>
+            </div>
           </div>
-        </div>
-        <div className="row wrap" style={{ gap: 16 }}>
-          <div className="field"><label htmlFor="theme-olive">لون السند (مع حارس AA)</label>
-            <input id="theme-olive" type="color" value={theme.olive || '#5f8a66'} onChange={e => setColor('olive', e.target.value)} style={{ width: 80, padding: 2 }} /></div>
-          <div className="field"><label htmlFor="theme-brass">لون الطوابع الزمنية</label>
-            <input id="theme-brass" type="color" value={theme.brass || '#c59a54'} onChange={e => setColor('brass', e.target.value)} style={{ width: 80, padding: 2 }} /></div>
-          <div className="field"><label>حجم خط القراءة</label>
-            <div className="row" style={{ gap: 6 }}>{[['small', 'صغير'], ['medium', 'متوسط'], ['large', 'كبير']].map(([k, l]) =>
-              <button key={k} className={`chip ${(theme.reader || 'medium') === k ? 'active' : ''}`} onClick={() => applyTheme({ reader: k })}>{l}</button>)}</div>
+        </section>
+
+        <section className="card stg-card" aria-labelledby="stg-archive-title">
+          <header className="stg-card-head">
+            <span className="stg-card-icon" aria-hidden="true"><Download size={18} /></span>
+            <div className="stg-card-title-wrap">
+              <h2 id="stg-archive-title" className="stg-card-title">النقل بضغطة واحدة</h2>
+              <p className="stg-card-desc">تصدير كامل أو استيراد حزمة مع نسخة أمان تلقائية</p>
+            </div>
+          </header>
+          <div className="stg-card-body">
+            <div className="stg-actions">
+              <a className="btn" href={url('/api/archive/export')}><Download size={16} aria-hidden="true" /> تصدير كافة البيانات (ZIP)</a>
+              <button className="btn" onClick={() => fileRef.current?.click()}><Upload size={16} aria-hidden="true" /> استيراد حزمة</button>
+            </div>
+            <input ref={fileRef} type="file" accept=".zip,application/zip" hidden onChange={e => setImportFile(e.target.files?.[0] || null)} />
+            <p className="stg-note">يشمل قاعدة SQLite + الوسائط + الملاحظات + السلاسل + التوقيتات، مع تحقق SHA-256 ونسخة أمان تلقائية قبل الاستيراد.</p>
           </div>
-        </div>
-      </section>
+        </section>
 
-      <section className="card" style={{ marginBlockEnd: 16 }}>
-        <h2 style={{ fontSize: 'var(--text-lg)', fontWeight: 600, marginBlockEnd: 12 }}>النقل بضغطة واحدة</h2>
-        <div className="row wrap" style={{ gap: 8 }}>
-          <a className="btn" href={url('/api/archive/export')}><Download size={14} /> تصدير كافة البيانات (ZIP)</a>
-          <button className="btn" onClick={() => fileRef.current?.click()}><Upload size={14} /> استيراد حزمة</button>
-          <input ref={fileRef} type="file" accept=".zip,application/zip" hidden onChange={e => setImportFile(e.target.files?.[0] || null)} />
-        </div>
-        <p className="small muted mt-2">يشمل قاعدة SQLite + الوسائط + الملاحظات + السلاسل + التوقيتات، مع تحقق SHA-256 ونسخة أمان تلقائية قبل الاستيراد.</p>
-      </section>
+        <section className="card stg-card" aria-labelledby="stg-sheikh-title">
+          <header className="stg-card-head">
+            <span className="stg-card-icon" aria-hidden="true"><ImagePlus size={18} /></span>
+            <div className="stg-card-title-wrap">
+              <h2 id="stg-sheikh-title" className="stg-card-title">صور الشيوخ الافتراضية</h2>
+              <p className="stg-card-desc">ارفع صورة باسم أي شيخ (مثل «الحويني»)، ثم طبّقها على أي مادة من شاشة المادة؛ ويمكن رفع صورة يدوية خاصة لكل مادة.</p>
+            </div>
+          </header>
+          <div className="stg-card-body">
+            <div className="stg-block">
+              <div className="stg-block-head"><span className="stg-block-label">إضافة صورة شيخ</span></div>
+              <div className="stg-sheikh-form">
+                <input value={shName} onChange={e => setShName(e.target.value)} placeholder="اسم الشيخ" aria-label="اسم الشيخ" />
+                <input type="file" accept="image/*" onChange={e => setShFile(e.target.files?.[0] || null)} aria-label="صورة الشيخ" />
+                <button className="btn primary" onClick={saveSheikh} disabled={!shName.trim() || !shFile || shBusy}>
+                  <Upload size={16} aria-hidden="true" /> حفظ
+                </button>
+              </div>
+            </div>
+            <div className="stg-block-head">
+              <span className="stg-block-label">الصور المحفوظة</span>
+              <span className="stg-count-pill"><span className="num">{sheikhs.length}</span> صورة</span>
+            </div>
+            {sheikhs.length ? <div className="stg-gallery">
+              {sheikhs.map(s => <div key={s.name} className="stg-tile">
+                <CoverImage src={s.url} alt="" className="stg-tile-cover" placeholder={false} />
+                <span className="stg-tile-name">{s.name}</span>
+                <div className="stg-tile-actions">
+                  <button className="icon-btn danger" title={`حذف صورة ${s.name}`} aria-label={`حذف صورة ${s.name}`}
+                    disabled={shBusy} onClick={() => setShDelete(s)}><Trash2 size={16} aria-hidden="true" /></button>
+                </div>
+              </div>)}
+            </div> : <div className="stg-state">
+              <span className="stg-state-icon" aria-hidden="true"><ImagePlus size={22} /></span>
+              <span className="stg-state-title">لا صور محفوظة بعد</span>
+              <p className="stg-state-sub">ارفع صورة باسم الشيخ لتظهر هنا ويمكن تطبيقها على أي مادة.</p>
+            </div>}
+          </div>
+        </section>
 
-      <section className="card" style={{ marginBlockEnd: 16 }}>
-        <div className="row" style={{ marginBlockEnd: 12 }}><ImagePlus size={17} style={{ color: 'var(--olive)' }} /><h2 style={{ fontSize: 'var(--text-lg)', fontWeight: 600 }}>صور الشيوخ الافتراضية</h2></div>
-        <p className="small muted" style={{ marginBlockEnd: 12 }}>ارفع صورة باسم أي شيخ (مثل «الحويني»)، ثم طبّقها على أي مادة من شاشة المادة؛ ويمكن رفع صورة يدوية خاصة لكل مادة.</p>
-        <div className="row wrap" style={{ gap: 8, marginBlockEnd: 12 }}>
-          <input value={shName} onChange={e => setShName(e.target.value)} placeholder="اسم الشيخ" aria-label="اسم الشيخ" style={{ flex: '1 1 140px' }} />
-          <input type="file" accept="image/*" onChange={e => setShFile(e.target.files?.[0] || null)} aria-label="صورة الشيخ" style={{ flex: '1 1 160px' }} />
-          <button className="btn sm primary" onClick={saveSheikh} disabled={!shName.trim() || !shFile || shBusy}><Upload size={14} /> حفظ</button>
-        </div>
-        <div style={{ display: 'grid', gap: 6 }}>
-          {sheikhs.map(s => <div key={s.name} className="picker-row">
-            <CoverImage src={s.url} alt="" style={{ width: 44, height: 44, borderRadius: 6, objectFit: 'cover', flex: '0 0 auto' }} placeholder={false} />
-            <span style={{ flex: 1, minWidth: 0, overflowWrap: 'anywhere' }}>{s.name}</span>
-            <button className="icon-btn danger" title={`حذف صورة ${s.name}`} aria-label={`حذف صورة ${s.name}`}
-              disabled={shBusy} onClick={() => setShDelete(s)}><Trash2 size={15} /></button>
-          </div>)}
-          {!sheikhs.length && <p className="small muted">لا صور محفوظة بعد.</p>}
-        </div>
-      </section>
+        <section className="card stg-card" aria-labelledby="stg-lock-title">
+          <header className="stg-card-head">
+            <span className="stg-card-icon" aria-hidden="true"><Lock size={18} /></span>
+            <div className="stg-card-title-wrap">
+              <h2 id="stg-lock-title" className="stg-card-title">القفل المحلي</h2>
+              <p className="stg-card-desc">كلمة مرور محلية تُطلب عند فتح الأرشيف على هذا الجهاز</p>
+            </div>
+          </header>
+          <div className="stg-card-body">
+            <div className="stg-block">
+              <div className="stg-block-head">
+                <span className="stg-block-label">{lockOn ? 'تغيير كلمة المرور' : 'تفعيل القفل'}</span>
+                <span className={`stg-status-pill ${lockOn ? 'on' : ''}`}>{lockOn ? 'القفل مفعّل' : 'القفل غير مفعّل'}</span>
+              </div>
+              <div className="stg-lock-row">
+                <input type="password" value={pass} onChange={e => setPass(e.target.value)}
+                  placeholder="كلمة مرور محلية" aria-label="كلمة المرور المحلية" autoComplete={lockOn ? 'current-password' : 'new-password'} />
+                <button className="btn primary" onClick={saveLock} disabled={savingLock}>
+                  {lockOn ? 'تغيير كلمة المرور' : 'تفعيل القفل'}
+                </button>
+                {lockOn && <button className="btn danger" disabled={savingLock || unlocking}
+                  onClick={() => setUnlockConfirm(true)}>إلغاء القفل</button>}
+              </div>
+            </div>
+            <p className="stg-note">تُقرأ حالة القفل من فحص صحة الخادم، ولا يُلغى القفل إلا بتأكيد كلمة المرور الحالية.</p>
+          </div>
+        </section>
+      </div>
 
-      <section className="card">
-        <div className="row" style={{ marginBlockEnd: 12 }}><Lock size={17} style={{ color: 'var(--olive)' }} /><h2 style={{ fontSize: 'var(--text-lg)', fontWeight: 600 }}>القفل المحلي</h2></div>
-        <div className="row wrap">
-          <input type="password" value={pass} onChange={e => setPass(e.target.value)}
-            placeholder="كلمة مرور محلية" aria-label="كلمة المرور المحلية" autoComplete={lockOn ? 'current-password' : 'new-password'}
-            style={{ flex: 1, minWidth: 160, minHeight: 40, paddingInline: 12, background: 'var(--paper-0)', border: '1px solid var(--sand-line)', borderRadius: 8 }} />
-          <button className="btn sm primary" onClick={saveLock} disabled={savingLock}>
-            {lockOn ? 'تغيير كلمة المرور' : 'تفعيل القفل'}
-          </button>
-          {lockOn && <button className="btn sm danger" disabled={savingLock || unlocking}
-            onClick={() => setUnlockConfirm(true)}>إلغاء القفل</button>}
-        </div>
-      </section>
       <ConfirmDialog open={!!importFile} title="استيراد الحزمة؟" danger={false}
         message="سيُؤخذ نسخة احتياطية تلقائية قبل الاستيراد، وستُدمج المواد والملاحظات والسلاسل من الحزمة."
         details={importFile?.name}

@@ -326,6 +326,29 @@ const normalizePickerArabic = (input) => String(input || '')
   .replace(/ئ/g, 'ي')
   .toLowerCase();
 
+/** Scoped layout rules for the series picker: tokens only, no theme.css edits. */
+const SERIES_PICKER_CSS = `
+.sp-search{margin-block-end:var(--space-3)}
+.sp-summary{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:var(--space-2);
+  margin-block-end:var(--space-3);min-width:0}
+.sp-summary .chip{min-height:var(--space-8)}
+.sp-selected{color:var(--olive);border-color:color-mix(in oklch,var(--olive) 45%,transparent);
+  background:color-mix(in oklch,var(--olive) 12%,transparent);font-weight:600}
+.sp-list{display:flex;flex-direction:column;gap:var(--space-2);min-width:0;max-width:100%}
+.sp-row{min-height:var(--space-12);padding:var(--space-3);background:var(--paper-0);
+  transition:border-color var(--dur-fast) var(--ease-standard),background var(--dur-fast) var(--ease-standard)}
+.sp-row:hover{border-color:color-mix(in oklch,var(--olive) 45%,transparent)}
+.sp-row:has(input:checked){border-color:var(--olive);
+  background:color-mix(in oklch,var(--olive) 10%,var(--paper-0))}
+.sp-row input[type=checkbox]{width:var(--space-5);height:var(--space-5);margin:0;accent-color:var(--olive)}
+.sp-row-text{display:flex;flex-direction:column;gap:var(--space-1);min-width:0;flex:1 1 auto}
+.sp-row-title{font-size:var(--text-base);font-weight:600;line-height:1.4;color:var(--ink-1);max-width:var(--measure)}
+.sp-row-meta{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-2);font-size:var(--text-sm);color:var(--ink-2)}
+.sp-empty{display:flex;flex-direction:column;align-items:center;gap:var(--space-2);
+  padding:var(--space-8) var(--space-4);text-align:center;border:1px dashed var(--sand-line-strong);
+  border-radius:var(--radius-control);background:var(--paper-0);color:var(--ink-2);font-size:var(--text-sm)}
+`;
+
 export function SeriesPickerSheet({ series, lectures, onClose, onSaved, onToast }) {
   const [q, setQ] = useState('');
   const [selected, setSelected] = useState([]);
@@ -354,37 +377,41 @@ export function SeriesPickerSheet({ series, lectures, onClose, onSaved, onToast 
     finally { setBusy(false); }
   };
   return (
-    <Backdrop onClose={busy ? () => {} : onClose}>
-      <Head title={`إضافة مواد إلى «${series.title}»`} onClose={busy ? () => {} : onClose} />
-      <div className="sheet-body">
-        <div className="field"><label htmlFor="series-picker-search">بحث في العنوان والوصف والتصنيف والوسوم</label>
-          <input id="series-picker-search" value={q} onChange={e => setQ(e.target.value)}
-            aria-label="بحث المواد" autoFocus disabled={busy} />
+    <>
+      <style>{SERIES_PICKER_CSS}</style>
+      <Backdrop onClose={busy ? () => {} : onClose}>
+        <Head title={`إضافة مواد إلى «${series.title}»`} onClose={busy ? () => {} : onClose} />
+        <div className="sheet-body">
+          <div className="field sp-search"><label htmlFor="series-picker-search">بحث في العنوان والوصف والتصنيف والوسوم</label>
+            <input id="series-picker-search" value={q} onChange={e => setQ(e.target.value)}
+              aria-label="بحث المواد" autoFocus disabled={busy} />
+          </div>
+          <div className="sp-summary">
+            <span className="chip"><span className="num">{candidates.length}</span> مادة متاحة</span>
+            <span className={`chip ${selected.length ? 'sp-selected' : ''}`}>المحدد: <span className="num">{selected.length}</span></span>
+          </div>
+          <div className="sp-list">
+            {candidates.map(l => (
+              <label key={l.id} className="picker-row sp-row">
+                <input type="checkbox" checked={selected.includes(l.id)} disabled={busy}
+                  onChange={() => toggle(l.id)} aria-label={`تحديد ${l.title}`} />
+                <span className="sp-row-text">
+                  <strong className="sp-row-title">{l.title}</strong>
+                  <span className="sp-row-meta">{l.category || 'مادة'} · <span className="num">{hms(l.duration_sec)}</span></span>
+                </span>
+              </label>
+            ))}
+            {!candidates.length && <p className="sp-empty">لا مواد مطابقة للبحث</p>}
+          </div>
         </div>
-        <div className="row wrap between small muted" style={{ marginBlockEnd: 8 }}>
-          <span>{candidates.length} مادة متاحة</span><span>المحدد: {selected.length}</span>
+        <div className="sheet-foot">
+          <button className="btn primary" onClick={save} disabled={!selected.length || busy}>
+            <Check size={14} /> {busy ? 'جارٍ الإضافة…' : `إضافة المحدد (${selected.length})`}
+          </button>
+          <button className="btn" onClick={onClose} disabled={busy}>إلغاء</button>
         </div>
-        <div style={{ display: 'grid', gap: 6 }}>
-          {candidates.map(l => (
-            <label key={l.id} className="picker-row">
-              <input type="checkbox" checked={selected.includes(l.id)} disabled={busy}
-                onChange={() => toggle(l.id)} aria-label={`تحديد ${l.title}`} />
-              <span style={{ minWidth: 0, flex: 1, overflowWrap: 'anywhere' }}>
-                <strong>{l.title}</strong>
-                <span className="small muted" style={{ display: 'block' }}>{l.category || 'مادة'} · <span className="num">{hms(l.duration_sec)}</span></span>
-              </span>
-            </label>
-          ))}
-          {!candidates.length && <p className="empty">لا مواد مطابقة للبحث</p>}
-        </div>
-      </div>
-      <div className="sheet-foot">
-        <button className="btn primary" onClick={save} disabled={!selected.length || busy}>
-          <Check size={14} /> {busy ? 'جارٍ الإضافة…' : `إضافة المحدد (${selected.length})`}
-        </button>
-        <button className="btn" onClick={onClose} disabled={busy}>إلغاء</button>
-      </div>
-    </Backdrop>
+      </Backdrop>
+    </>
   );
 }
 

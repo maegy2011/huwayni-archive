@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Play, Pause, RotateCcw, RotateCw, Volume2, Video, CircleDot, Square, Repeat, Scissors, Check } from 'lucide-react';
+import { Play, Pause, RotateCcw, RotateCw, Volume2, Video, CircleDot, Square, Repeat, Scissors } from 'lucide-react';
 import SanadStrip from './SanadStrip';
 import { url, post } from '../api';
 import { hms, shortTime } from '../utils';
@@ -10,6 +10,79 @@ const LOOP_MODES = [
   { id: 'count', label: 'عدد مرات' },
   { id: 'forever', label: 'دائماً' },
 ];
+
+/** Scoped layout rules: tokens only, no theme.css edits. Unlayered so they extend @layer components. */
+const PLAYER_CSS = `
+.lec-player{--lec-touch:calc(var(--space-10) + var(--space-1));display:flex;flex-direction:column;gap:var(--space-3);
+  padding:var(--space-4);max-width:100%;min-width:0;background:var(--paper-1);
+  border:1px solid var(--sand-line);border-radius:var(--radius-card)}
+.lec-player-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:var(--space-2);min-width:0}
+.lec-player-title{display:inline-flex;align-items:center;gap:var(--space-2);font-size:var(--text-lg);font-weight:600;color:var(--ink-1)}
+.lec-player-title::before{content:'';width:var(--space-1);height:var(--space-5);border-radius:var(--radius-pill);background:var(--brass);flex:0 0 auto}
+.lec-badges{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-2);min-width:0}
+.lec-badge{min-height:var(--space-6);padding-inline:var(--space-2);font-size:var(--text-sm);color:var(--ink-2);
+  background:var(--paper-0);border-color:var(--sand-line-subtle)}
+.lec-badge-rec{color:var(--destructive);border-color:color-mix(in oklch,var(--destructive) 40%,transparent);
+  background:color-mix(in oklch,var(--destructive) 12%,transparent)}
+.lec-badge-note{color:var(--ink-1);border-color:color-mix(in oklch,var(--brass) 40%,transparent);
+  background:color-mix(in oklch,var(--brass) 12%,transparent)}
+.lec-media{width:100%;max-width:var(--measure);margin-inline:auto;border-radius:var(--radius-control);overflow:hidden;
+  background:var(--paper-0);border:1px solid var(--sand-line-subtle)}
+.lec-player video{display:block;width:100%;max-height:46dvh;background:var(--paper-0);border-radius:var(--radius-control)}
+.lec-audio-deck{position:relative;display:flex;align-items:center;gap:var(--space-3);min-height:var(--space-12);
+  padding:var(--space-3) var(--space-4);
+  background:linear-gradient(135deg,color-mix(in oklch,var(--olive) 16%,var(--paper-0)),var(--paper-0))}
+.lec-audio-deck audio{position:absolute;inset:0;width:100%;height:100%;opacity:0;pointer-events:none}
+.lec-audio-icon{flex:0 0 auto;width:var(--space-10);height:var(--space-10);border-radius:var(--radius-pill);
+  display:grid;place-items:center;color:var(--olive);background:color-mix(in oklch,var(--olive) 14%,transparent);
+  border:1px solid color-mix(in oklch,var(--olive) 32%,transparent)}
+.lec-audio-text{flex:1 1 auto;color:var(--ink-1);font-weight:500;min-width:0;overflow-wrap:anywhere}
+.lec-audio-deck .num{color:var(--ink-2);white-space:nowrap}
+.lec-empty-media{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:var(--space-2);
+  min-height:var(--space-12);padding:var(--space-5);text-align:center;color:var(--ink-2);
+  font-size:var(--text-sm);line-height:var(--leading-reading)}
+.lec-timeline{width:100%;max-width:var(--measure);margin-inline:auto;padding:var(--space-4);
+  background:var(--paper-0);border:1px solid var(--sand-line-subtle);border-radius:var(--radius-control)}
+.lec-timeline .sanad{height:var(--space-2)}
+.lec-timeline .sanad::before{content:'';position:absolute;inset:calc((var(--lec-touch) - var(--space-2)) / -2)}
+.lec-timeline .sanad-note{width:var(--space-3);height:var(--space-3);background:var(--brass);border-color:var(--paper-0);
+  box-shadow:0 0 0 calc(var(--space-1) / 2) color-mix(in oklch,var(--brass) 25%,transparent)}
+.lec-timeline .sanad-note.active{width:var(--space-4);height:var(--space-4);
+  box-shadow:0 0 0 var(--space-1) color-mix(in oklch,var(--brass) 38%,transparent)}
+.lec-timeline .sanad-note::after{content:'';position:absolute;inset:calc((var(--lec-touch) - var(--space-3)) / -2)}
+.lec-timeline .seal{color:var(--seal);font-size:var(--text-sm);white-space:nowrap}
+.lec-timeline .num{white-space:nowrap;color:var(--ink-2)}
+.lec-controls{display:flex;flex-direction:column;gap:var(--space-3);width:100%;max-width:var(--measure);margin-inline:auto}
+.lec-control-row{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-2);min-width:0;max-width:100%}
+.lec-group-label{flex:0 0 auto;font-size:var(--text-sm);font-weight:500;color:var(--ink-2);
+  padding-inline-start:var(--space-2);border-inline-start:var(--space-1) solid var(--brass)}
+.lec-control-row .btn,.lec-control-row .chip,.lec-control-row .icon-btn,
+.lec-control-row select,.lec-control-row input{min-height:var(--lec-touch)}
+.lec-control-row select,.lec-control-row input{flex:0 1 auto;max-width:100%;min-width:0;padding-inline:var(--space-3);
+  border-radius:var(--radius-pill);background:var(--paper-0);color:var(--ink-1);border-color:var(--sand-line)}
+.lec-control-row select:focus,.lec-control-row input:focus{border-color:var(--olive)}
+.lec-repeat-input{width:calc(var(--space-12) + var(--space-3));text-align:center}
+.lec-play-btn{flex:1 1 auto;min-width:var(--lec-touch);font-weight:600}
+.lec-record-btn{flex:1 1 auto;min-width:var(--lec-touch);font-weight:500}
+.lec-time{margin-inline-start:auto;white-space:nowrap;color:var(--ink-2);font-size:var(--text-sm)}
+.lec-kbd{display:inline-flex;align-items:center;justify-content:center;min-width:var(--space-6);min-height:var(--space-6);
+  padding-inline:var(--space-1);border:1px solid var(--sand-line-strong);border-radius:var(--radius-control);
+  background:var(--paper-0);color:var(--ink-1);font-family:var(--font-time);font-size:var(--text-sm);
+  direction:ltr;unicode-bidi:isolate}
+.lec-shortcut{display:inline-flex;align-items:center;gap:var(--space-1);font-size:var(--text-sm);color:var(--ink-2);white-space:nowrap}
+@media(max-width:480px){
+  .lec-player{padding:var(--space-3)}
+  .lec-player-title{font-size:var(--text-md)}
+  .lec-timeline{padding:var(--space-3)}
+  .lec-control-row .chip,.lec-control-row select{flex:1 1 auto}
+}
+@media(max-height:480px){
+  .lec-player{gap:var(--space-2);padding:var(--space-3)}
+  .lec-player video{max-height:32dvh}
+  .lec-timeline,.lec-controls{gap:var(--space-2)}
+  .lec-timeline{padding:var(--space-2) var(--space-3)}
+}
+`;
 
 export default function PlayerDeck({ lecture, notes = [], onTime, onNoteCreated, onToast }) {
   const mediaRef = useRef(null);
@@ -134,63 +207,93 @@ export default function PlayerDeck({ lecture, notes = [], onTime, onNoteCreated,
   useEffect(() => () => persist(lastPos.current), [persist]);
 
   return (
-    <div className="player">
-      {src ? (
-        canVideo && !listenOnly
-          ? <video ref={mediaRef} src={src} controls={false} playsInline preload="metadata"
-              onTimeUpdate={onTick} onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)}
-              onEnded={() => setPlaying(false)} onClick={() => playing ? pause() : play()} />
-          : <audio ref={mediaRef} src={src} controls={false} preload="metadata"
-              onTimeUpdate={onTick} onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)}
-              onEnded={() => setPlaying(false)} />
-      ) : (
-        <div className="empty" style={{ padding: 24 }}>الوسائط محذوفة (وضع «نص فقط») — النص والتوقيتات متاحة كاملة</div>
-      )}
-      <div style={{ marginBlock: 12 }}>
+    <div className="player lec-player">
+      <style>{PLAYER_CSS}</style>
+
+      <div className="lec-player-head">
+        <span className="lec-player-title">شريط التشغيل</span>
+        <div className="lec-badges">
+          {src
+            ? <span className="chip lec-badge">
+                {canVideo && !listenOnly ? <><Video size={14} aria-hidden="true" /> فيديو</> : <><Volume2 size={14} aria-hidden="true" /> صوت</>}
+              </span>
+            : <span className="chip lec-badge">نص فقط</span>}
+          {recording && <span className="chip lec-badge lec-badge-rec" role="status">● تسجيل ملاحظة</span>}
+          {activeNote && !recording && <span className="chip lec-badge lec-badge-note" role="status">ملاحظة نشطة</span>}
+        </div>
+      </div>
+
+      <div className="lec-media">
+        {src ? (
+          canVideo && !listenOnly
+            ? <video ref={mediaRef} src={src} controls={false} playsInline preload="metadata"
+                onTimeUpdate={onTick} onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)}
+                onEnded={() => setPlaying(false)} onClick={() => playing ? pause() : play()} />
+            : <div className="lec-audio-deck">
+                <audio ref={mediaRef} src={src} controls={false} preload="metadata"
+                  onTimeUpdate={onTick} onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)}
+                  onEnded={() => setPlaying(false)} />
+                <span className="lec-audio-icon" aria-hidden="true"><Volume2 size={20} /></span>
+                <span className="lec-audio-text">{playing ? 'جارٍ الاستماع' : 'جاهز للاستماع'}</span>
+                <span className="num small">{hms(duration)}</span>
+              </div>
+        ) : (
+          <div className="lec-empty-media">الوسائط محذوفة (وضع «نص فقط») — النص والتوقيتات متاحة كاملة</div>
+        )}
+      </div>
+
+      <div className="lec-timeline">
         <SanadStrip duration={duration} position={pos} notes={notes} activeNote={activeNote}
           onSeek={seek} onNoteClick={n => startNote(n)} />
       </div>
-      <div className="row wrap" style={{ gap: 6 }}>
-        <button className="icon-btn" onClick={() => seek(pos - 10)} title="رجوع ١٠ ثوان"><RotateCcw size={18} /></button>
-        <button className="btn primary" onClick={() => playing ? pause() : play()} disabled={!src}>
-          {playing ? <Pause size={18} /> : <Play size={18} />} {playing ? 'إيقاف' : 'تشغيل'}
-        </button>
-        <button className="icon-btn" onClick={() => seek(pos + 10)} title="تقديم ١٠ ثوان"><RotateCw size={18} /></button>
-        <span className="num small muted">{hms(pos)} / {hms(duration)}</span>
-        <span style={{ flex: 1 }} />
-        <select className="chip" aria-label="سرعة التشغيل" value={speed}
-          onChange={e => { const v = Number(e.target.value); setSpeed(v); persist(lastPos.current, { speed: v }); }}>
-          {SPEEDS.map(s => <option key={s} value={s}>{s}x</option>)}
-        </select>
-        <select className="chip" aria-label="تخطي الصمت" value={skipSec}
-          onChange={e => { const v = Number(e.target.value); setSkipSec(v); persist(lastPos.current, { skip_silence: v }); }}>
-          <option value={0}>بلا تخطي صمت</option><option value={2}>تخطي صمت ≥٢ث</option><option value={4}>تخطي صمت ≥٤ث</option>
-        </select>
-        {canVideo && <button className={`chip ${listenOnly ? 'active' : ''}`} onClick={() => {
-          const v = !listenOnly; setListenOnly(v); persist(lastPos.current, { listen_only: v });
-        }}><Volume2 size={14} /> استماع فقط</button>}
-      </div>
-      <div className="row wrap mt-2" style={{ gap: 8 }}>
-        <button className={`btn sm ${recording ? 'danger' : 'primary'}`} onClick={toggleRecord} disabled={!src}>
-          {recording ? <Square size={14} /> : <CircleDot size={14} />}
-          {recording ? `إيقاف الملاحظة · ${shortTime(lastPos.current - recording.start)}` : 'ابدأ ملاحظة'}
-        </button>
-        <span className="small muted">اختصار <kbd>N</kbd></span>
-        <span style={{ flex: 1 }} />
-        <button className={`chip ${ab ? 'active' : ''}`} onClick={() => setAb(ab ? null : { start: pos, end: Math.min(duration, pos + 30) })}>
-          <Scissors size={13} /> {ab ? `A→B ${shortTime(ab.start)}–${shortTime(ab.end)}` : 'تكرار A→B'}
-        </button>
-        <select className="chip" aria-label="وضع تشغيل الملاحظة" value={loopMode}
-          onChange={e => { setLoopMode(e.target.value); persist(lastPos.current, { loop_mode: e.target.value }); }}>
-          {LOOP_MODES.map(m => <option key={m.id} value={m.id}>{m.label}</option>)}
-        </select>
-        {loopMode === 'count' && <input className="chip" type="number" min={1} max={99} value={repeatN}
-          onChange={e => setRepeatN(Math.max(1, Number(e.target.value) || 1))} style={{ width: 56 }} aria-label="عدد مرات التكرار" />}
-        {activeNote && (
-          <button className="chip active" onClick={stopNote}>
-            <Repeat size={13} /> {activeNote.title || 'ملاحظة'} · {Number.isFinite(remaining) ? remaining : '∞'}
+
+      <div className="lec-controls">
+        <div className="lec-control-row lec-transport" role="group" aria-label="التحكم بالتشغيل">
+          <button className="icon-btn" onClick={() => seek(pos - 10)} title="رجوع ١٠ ثوان" aria-label="رجوع ١٠ ثوان"><RotateCcw size={18} /></button>
+          <button className="btn primary lec-play-btn" onClick={() => playing ? pause() : play()} disabled={!src}>
+            {playing ? <Pause size={18} /> : <Play size={18} />} {playing ? 'إيقاف' : 'تشغيل'}
           </button>
-        )}
+          <button className="icon-btn" onClick={() => seek(pos + 10)} title="تقديم ١٠ ثوان" aria-label="تقديم ١٠ ثوان"><RotateCw size={18} /></button>
+          <span className="num small lec-time">{hms(pos)} / {hms(duration)}</span>
+        </div>
+
+        <div className="lec-control-row" role="group" aria-label="إعدادات التشغيل">
+          <span className="lec-group-label">إعدادات التشغيل</span>
+          <select className="chip" aria-label="سرعة التشغيل" value={speed}
+            onChange={e => { const v = Number(e.target.value); setSpeed(v); persist(lastPos.current, { speed: v }); }}>
+            {SPEEDS.map(s => <option key={s} value={s}>{s}x</option>)}
+          </select>
+          <select className="chip" aria-label="تخطي الصمت" value={skipSec}
+            onChange={e => { const v = Number(e.target.value); setSkipSec(v); persist(lastPos.current, { skip_silence: v }); }}>
+            <option value={0}>بلا تخطي صمت</option><option value={2}>تخطي صمت ≥٢ث</option><option value={4}>تخطي صمت ≥٤ث</option>
+          </select>
+          {canVideo && <button className={`chip ${listenOnly ? 'active' : ''}`} onClick={() => {
+            const v = !listenOnly; setListenOnly(v); persist(lastPos.current, { listen_only: v });
+          }}><Volume2 size={14} /> استماع فقط</button>}
+        </div>
+
+        <div className="lec-control-row" role="group" aria-label="الملاحظات والتكرار">
+          <span className="lec-group-label">الملاحظات والتكرار</span>
+          <button className={`btn lec-record-btn ${recording ? 'danger' : 'primary'}`} onClick={toggleRecord} disabled={!src}>
+            {recording ? <Square size={14} /> : <CircleDot size={14} />}
+            {recording ? `إيقاف الملاحظة · ${shortTime(lastPos.current - recording.start)}` : 'ابدأ ملاحظة'}
+          </button>
+          <span className="lec-shortcut">اختصار <kbd className="lec-kbd">N</kbd></span>
+          <button className={`chip ${ab ? 'active' : ''}`} onClick={() => setAb(ab ? null : { start: pos, end: Math.min(duration, pos + 30) })}>
+            <Scissors size={13} /> {ab ? `A→B ${shortTime(ab.start)}–${shortTime(ab.end)}` : 'تكرار A→B'}
+          </button>
+          <select className="chip" aria-label="وضع تشغيل الملاحظة" value={loopMode}
+            onChange={e => { setLoopMode(e.target.value); persist(lastPos.current, { loop_mode: e.target.value }); }}>
+            {LOOP_MODES.map(m => <option key={m.id} value={m.id}>{m.label}</option>)}
+          </select>
+          {loopMode === 'count' && <input className="chip lec-repeat-input" type="number" min={1} max={99} value={repeatN}
+            onChange={e => setRepeatN(Math.max(1, Number(e.target.value) || 1))} aria-label="عدد مرات التكرار" />}
+          {activeNote && (
+            <button className="chip active" onClick={stopNote}>
+              <Repeat size={13} /> {activeNote.title || 'ملاحظة'} · {Number.isFinite(remaining) ? remaining : '∞'}
+            </button>
+          )}
+        </div>
       </div>
     </div>
   );
