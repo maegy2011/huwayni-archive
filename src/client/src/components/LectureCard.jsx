@@ -1,6 +1,7 @@
 import React from 'react';
 import { Play, FileAudio, FileText, Video, Trash2 } from 'lucide-react';
 import SanadStrip from './SanadStrip';
+import CoverImage from './CoverImage';
 import { hms } from '../utils';
 
 export default function LectureCard({ lecture, onOpen, onDelete }) {
@@ -8,11 +9,7 @@ export default function LectureCard({ lecture, onOpen, onDelete }) {
   return (
     <article className="card lecture-card" onClick={() => onOpen(lecture.id)} tabIndex={0} role="button"
       onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onOpen(lecture.id); } }}>
-      <div className="cover-frame">
-        {lecture.cover_url
-          ? <img src={lecture.cover_url} alt="" loading="lazy" />
-          : <div className="cover-placeholder"><span>أ</span></div>}
-      </div>
+      <div className="cover-frame"><CoverImage src={lecture.cover_url} alt="" /></div>
       <div className="row between">
         <span className="meta-line">
           {state === 'full' ? <Video size={14} /> : state === 'audio_only' ? <FileAudio size={14} /> : <FileText size={14} />}

@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { KeyRound, RefreshCw, PlugZap, Download, Upload, Palette, Lock, ImagePlus, Trash2 } from 'lucide-react';
 import { api, get, put, patch, del, sendBlob, url } from '../api';
 import ConfirmDialog from '../components/ConfirmDialog';
+import CoverImage from '../components/CoverImage';
 import { PRESETS, contrastRatio, hexToRgb, onColor } from '../utils';
 
 export default function SettingsScreen({ theme, setTheme, onToast, onDirty }) {
@@ -179,7 +180,7 @@ export default function SettingsScreen({ theme, setTheme, onToast, onDirty }) {
         </div>
         <div style={{ display: 'grid', gap: 6 }}>
           {sheikhs.map(s => <div key={s.name} className="picker-row">
-            <img src={s.url} alt="" style={{ width: 44, height: 44, borderRadius: 6, objectFit: 'cover', flex: '0 0 auto' }} />
+            <CoverImage src={s.url} alt="" style={{ width: 44, height: 44, borderRadius: 6, objectFit: 'cover', flex: '0 0 auto' }} placeholder={false} />
             <span style={{ flex: 1, minWidth: 0, overflowWrap: 'anywhere' }}>{s.name}</span>
             <button className="icon-btn danger" title={`حذف صورة ${s.name}`} onClick={() => setShDelete(s.name)}><Trash2 size={15} /></button>
           </div>)}

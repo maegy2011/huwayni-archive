@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { X, Download, FileText, FileAudio, Trash2, RefreshCw, Check, Search, ImagePlus, Upload } from 'lucide-react';
 import { get, post, put, patch, del, sendBlob, url } from '../api';
 import ConfirmDialog from './ConfirmDialog';
+import CoverImage from './CoverImage';
 import { hms, mergeRetranscribedSegments } from '../utils';
 
 const Backdrop = ({ children, onClose }) => (
@@ -270,9 +271,7 @@ export function CoverSheet({ lecture, onClose, onSaved, onToast }) {
         <h3 className="small" style={{ marginBlockEnd: 8 }}>صورة يدوية لهذه المادة</h3>
         <div className="row wrap" style={{ gap: 10 }}>
           <div className="cover-frame" style={{ width: 148, height: 86 }}>
-            {preview || lecture.cover_url
-              ? <img src={preview || lecture.cover_url} alt="غلاف المادة" />
-              : <div className="cover-placeholder"><span>أ</span></div>}
+            {preview ? <img src={preview} alt="معاينة الصورة" /> : <CoverImage src={lecture.cover_url} alt="غلاف المادة" />}
           </div>
           <div style={{ flex: '1 1 160px', minWidth: 0, display: 'grid', gap: 8 }}>
             <input type="file" accept="image/*" onChange={e => setFile(e.target.files?.[0] || null)} aria-label="اختيار صورة المادة" />
@@ -291,7 +290,7 @@ export function CoverSheet({ lecture, onClose, onSaved, onToast }) {
         <div style={{ display: 'grid', gap: 6 }}>
           {sheikhs.map(s => (
             <div key={s.name} className="picker-row">
-              <img src={s.url} alt="" style={{ width: 44, height: 44, borderRadius: 6, objectFit: 'cover', flex: '0 0 auto' }} />
+              <CoverImage src={s.url} alt="" style={{ width: 44, height: 44, borderRadius: 6, objectFit: 'cover', flex: '0 0 auto' }} placeholder={false} />
               <span style={{ flex: 1, minWidth: 0, overflowWrap: 'anywhere' }}>{s.name}</span>
               <button className={`btn sm ${lecture.cover_sheikh === s.name ? 'primary' : ''}`}
                 onClick={() => chooseSheikh(s.name)}>{lecture.cover_sheikh === s.name ? 'مطبّقة' : 'تطبيق'}</button>

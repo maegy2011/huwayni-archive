@@ -6,6 +6,7 @@ import BlockEditor, { SyncView } from '../components/BlockEditor';
 import NoteCard from '../components/NoteCard';
 import NoteEditorSheet from '../components/NoteEditorSheet';
 import ConfirmDialog from '../components/ConfirmDialog';
+import CoverImage from '../components/CoverImage';
 import { DiffSheet, SyncReviewSheet, RetranscribeSheet, ExportSheet, CoverSheet } from '../components/Sheets';
 
 export default function Lecture({ id, initialSec, onBack, onToast, onDirty }) {
@@ -74,7 +75,7 @@ export default function Lecture({ id, initialSec, onBack, onToast, onDirty }) {
       </div>
       <div className="row wrap" style={{ gap: 16, alignItems: 'flex-start' }}>
         <div className="cover-frame" style={{ width: 176, height: 98 }}>
-          {data.cover_url ? <img src={data.cover_url} alt="غلاف المادة" /> : <div className="cover-placeholder"><span>أ</span></div>}
+          <CoverImage src={data.cover_url} alt="غلاف المادة" />
         </div>
         <div style={{ flex: '1 1 220px', minWidth: 0 }}>
           <h1 style={{ fontSize: 'var(--text-2xl)', fontWeight: 600, overflowWrap: 'anywhere' }}>{data.title}</h1>

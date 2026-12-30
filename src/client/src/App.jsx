@@ -39,7 +39,7 @@ export default function App() {
   const [dirty, setDirty] = useState(0);
   const [locked, setLocked] = useState(false);
   const [lockPass, setLockPass] = useState('');
-  const [installEvent, setInstallEvent] = useState(null);
+
 
   const notify = useCallback((msg) => { setToast(msg); setTimeout(() => setToast(''), 4200); }, []);
   const openLecture = useCallback((id, sec = null) => setRoute({ screen: 'lecture', id, sec }), []);
@@ -59,11 +59,9 @@ export default function App() {
     if (theme.on_olive) document.documentElement.style.setProperty('--on-olive', theme.on_olive);
     else document.documentElement.style.setProperty('--on-olive', onColor(theme.olive));
   }, [theme]);
-  useEffect(() => {
-    const onInstall = (e) => { e.preventDefault(); setInstallEvent(e); };
-    window.addEventListener('beforeinstallprompt', onInstall);
-    return () => window.removeEventListener('beforeinstallprompt', onInstall);
-  }, []);
+  /* Do not preventDefault() on beforeinstallprompt: let the browser show its native
+     install banner directly (calling preventDefault without an immediate prompt()
+     triggers "Banner not shown" in Chrome). */
   useEffect(() => {
     const onKey = (e) => {
       if (e.key === 'Escape' && searchOpen) { setSearchOpen(false); setQuery(''); return; }
@@ -121,11 +119,9 @@ export default function App() {
           <div className="brand" style={{ display: 'none' }}>أرشيف الحويني</div>
           <div className="global-search">
             <input value={query} onFocus={() => setSearchOpen(true)} onChange={e => { setQuery(e.target.value); setSearchOpen(true); }}
-              placeholder="بحث" aria-label="بحث شامل" />
+              aria-label="بحث شامل" />
           </div>
           <div className="header-actions">
-            {installEvent && <button className="icon-btn" title="تثبيت التطبيق" aria-label="تثبيت التطبيق"
-              onClick={async () => { await installEvent.prompt(); setInstallEvent(null); }}><Download size={18} /></button>}
             <button className="icon-btn" onClick={toggleMode} title="تبديل ليلي/نهاري">
               {theme.mode === 'dark' ? <Sun size={18} /> : <Moon size={18} />}
             </button>
