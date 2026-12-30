@@ -47,7 +47,7 @@ export default function SettingsScreen({ theme, setTheme, onToast, onDirty }) {
     if (!shDelete || shBusy) return;
     setShBusy(true);
     try {
-      await del(`/api/covers/sheikhs/${encodeURIComponent(shDelete)}`, { confirm: 'DELETE' });
+      await del(`/api/covers/sheikhs/${encodeURIComponent(shDelete.key)}`, { confirm: 'DELETE' });
       setShDelete(null); load(); onToast?.('حُذفت صورة الشيخ'); onDirty?.();
     } catch (e) { onToast?.(e.message); } finally { setShBusy(false); }
   };
@@ -182,7 +182,7 @@ export default function SettingsScreen({ theme, setTheme, onToast, onDirty }) {
           {sheikhs.map(s => <div key={s.name} className="picker-row">
             <CoverImage src={s.url} alt="" style={{ width: 44, height: 44, borderRadius: 6, objectFit: 'cover', flex: '0 0 auto' }} placeholder={false} />
             <span style={{ flex: 1, minWidth: 0, overflowWrap: 'anywhere' }}>{s.name}</span>
-            <button className="icon-btn danger" title={`حذف صورة ${s.name}`} onClick={() => setShDelete(s.name)}><Trash2 size={15} /></button>
+            <button className="icon-btn danger" title={`حذف صورة ${s.name}`} onClick={() => setShDelete(s)}><Trash2 size={15} /></button>
           </div>)}
           {!sheikhs.length && <p className="small muted">لا صور محفوظة بعد.</p>}
         </div>
@@ -206,7 +206,7 @@ export default function SettingsScreen({ theme, setTheme, onToast, onDirty }) {
         onConfirm={importZip} onClose={() => setImportFile(null)} />
       <ConfirmDialog open={!!shDelete} title="حذف صورة الشيخ؟"
         message="تُحذف بيانات الشيخ وصورته من الجهاز، وتعود المواد التي كانت تستخدمها إلى الغلاف الافتراضي."
-        details={shDelete} requireText="حذف" confirmLabel="حذف الصورة" busy={shBusy}
+        details={shDelete?.name} requireText="حذف" confirmLabel="حذف الصورة" busy={shBusy}
         onClose={() => setShDelete(null)} onConfirm={removeSheikh} />
       <ConfirmDialog open={unlockConfirm} title="إلغاء القفل المحلي؟"
         message="سيُزال قفل كلمة المرور عن هذا الأرشيف حتى يُعاد تفعيله."

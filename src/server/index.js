@@ -34,6 +34,9 @@ function getSheikhCovers() {
   try { return JSON.parse(getSetting('sheikh_covers', '{}')); } catch { return {}; }
 }
 function saveSheikhCovers(map) { setSetting('sheikh_covers', JSON.stringify(map)); }
+/** ASCII-only image key avoids percent-encoded Arabic path segments through proxies/CDN. */
+function sheikhKey(entry) { return entry.key || path.basename(entry.file, path.extname(entry.file)); }
+function sheikhUrl(entry) { return `/api/covers/sheikhs/${sheikhKey(entry)}/image`; }
 function sendImage(res, file) {
   if (!file || !fs.existsSync(file)) return res.status(404).json({ error: 'image not found' });
   const ext = path.extname(file).toLowerCase();
@@ -78,7 +81,7 @@ function serializeLecture(lec, { full = false } = {}) {
         return `/api/lectures/${lec.id}/cover?v=${mt}`;
       }
       const sh = (lec.cover_sheikh || '').trim();
-      if (sh && getSheikhCovers()[sh]) return `/api/covers/sheikhs/${encodeURIComponent(sh)}/image`;
+      if (sh && getSheikhCovers()[sh]) return sheikhUrl(getSheikhCovers()[sh]);
       return null;
     })(),
   };
@@ -286,7 +289,7 @@ app.patch('/api/lectures/:id', (req, res) => {
 app.get('/api/covers/sheikhs', (_req, res) => {
   const map = getSheikhCovers();
   res.json({ sheikhs: Object.keys(map).sort((a, b) => a.localeCompare(b, 'ar')).map(name => ({
-    name, url: `/api/covers/sheikhs/${encodeURIComponent(name)}/image`,
+    name, key: sheikhKey(map[name]), url: sheikhUrl(map[name]),
   })) });
 });
 app.post('/api/covers/sheikhs', express.raw({ type: '*/*', limit: String(MAX_COVER_BYTES) }), (req, res) => {
@@ -300,23 +303,23 @@ app.post('/api/covers/sheikhs', express.raw({ type: '*/*', limit: String(MAX_COV
      its file is removed only when the sheikh record itself is deleted. */
   const file = `sheikh-${uid()}${type[1]}`;
   fs.writeFileSync(path.join(COVERS_DIR, file), req.body);
-  map[name] = { file, mime: type[0] };
+  const key = path.basename(file, path.extname(file));
+  map[name] = { file, key, mime: type[0] };
   saveSheikhCovers(map);
-  res.json({ name, url: `/api/covers/sheikhs/${encodeURIComponent(name)}/image` });
+  res.json({ name, key, url: sheikhUrl(map[name]) });
 });
-app.get('/api/covers/sheikhs/:name/image', (req, res) => {
-  let name;
-  try { name = decodeURIComponent(req.params.name); } catch { return res.status(400).json({ error: 'bad name' }); }
-  const entry = getSheikhCovers()[name];
+app.get('/api/covers/sheikhs/:key/image', (req, res) => {
+  const key = String(req.params.key || '');
+  const entry = Object.values(getSheikhCovers()).find(e => sheikhKey(e) === key);
   if (!entry?.file) return res.status(404).json({ error: 'not found' });
   sendImage(res, path.join(COVERS_DIR, path.basename(entry.file)));
 });
-app.delete('/api/covers/sheikhs/:name', (req, res) => {
+app.delete('/api/covers/sheikhs/:key', (req, res) => {
   if (!confirmed(req, res)) return;
-  let name;
-  try { name = decodeURIComponent(req.params.name); } catch { return res.status(400).json({ error: 'bad name' }); }
+  const key = String(req.params.key || '');
   const map = getSheikhCovers();
-  if (!map[name]) return res.status(404).json({ error: 'not found' });
+  const name = Object.keys(map).find(n => sheikhKey(map[n]) === key);
+  if (!name) return res.status(404).json({ error: 'not found' });
   const file = map[name].file;
   delete map[name];
   saveSheikhCovers(map);

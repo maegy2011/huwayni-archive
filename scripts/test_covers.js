@@ -94,7 +94,8 @@ const img = (p, method = 'POST') => call(p, {
     assert.ok(rm.data.cover_url?.includes('/api/covers/sheikhs/'), 'should revert to sheikh default');
     console.log('7. manual cover removal + fallback ok');
 
-    const shRm = await j(`/api/covers/sheikhs/${encodeURIComponent(name)}`, 'DELETE', { confirm: 'DELETE' });
+    assert.ok(/\/api\/covers\/sheikhs\/[A-Za-z0-9_-]+\/image/.test(add.data.url), 'sheikh URL must be ASCII-only');
+    const shRm = await j(`/api/covers/sheikhs/${encodeURIComponent(add.data.key)}`, 'DELETE', { confirm: 'DELETE' });
     assert.equal(shRm.status, 200);
     assert.equal((await j('/api/covers/sheikhs')).data.sheikhs.length, 0);
     assert.equal(fs.readdirSync(path.join(DATA_DIR, 'covers')).length, 0, 'cover files not cleaned');
