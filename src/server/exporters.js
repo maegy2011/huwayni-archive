@@ -105,7 +105,7 @@ h1{font-size:24pt;line-height:1.4;margin:0 0 6mm;font-weight:700}
 h1,h2,h3{break-after:avoid}p{break-inside:avoid}
 </style></head><body>
 <header class="cover">
-  <div class="brand">أرشيف الحويني — للمحاضرات والخطب · أرشيف شخصي</div>
+  <div class="brand">أرشيف الشيخ أبو إسحاق الحويني – رحمه الله — للمحاضرات والخطب · أرشيف شخصي</div>
   <h1>${esc(title)}</h1>
   ${lecture.description ? `<p class="desc">${esc(lecture.description)}</p>` : ''}
   <div class="meta">${esc(lecture.category || '')} ${tags.length ? '· ' + esc(tags.join(' · ')) : ''} · المدة ${esc(toHindiDigits(toHms(lecture.duration_sec)))}</div>
@@ -113,7 +113,7 @@ h1,h2,h3{break-after:avoid}p{break-inside:avoid}
 </header>
 ${toc}
 <main class="body">${htmlBodyText(ts.approved_text, ts.formatted_text, ts.raw_text)}</main>
-<div class="footer-note">أرشيف الحويني — للمحاضرات والخطب · أرشيف شخصي غير رسمي</div>
+<div class="footer-note">أرشيف الشيخ أبو إسحاق الحويني – رحمه الله — للمحاضرات والخطب · أرشيف شخصي غير رسمي</div>
 </body></html>`;
 }
 
@@ -159,14 +159,14 @@ function exportPdf(lectureId, outPath) {
       doc.switchToPage(i);
       doc.moveTo(M, H - 58).lineTo(W - M, H - 58).strokeColor('#DDDDDD').lineWidth(0.5).stroke();
       doc.font('Naskh').fontSize(9).fillColor('#666666');
-      doc.text(ar(`صفحة ${toHindiDigits(i + 1)} من ${toHindiDigits(total)} · أرشيف الحويني — للمحاضرات والخطب · أرشيف شخصي`),
+      doc.text(ar(`صفحة ${toHindiDigits(i + 1)} من ${toHindiDigits(total)} · أرشيف الشيخ أبو إسحاق الحويني – رحمه الله — للمحاضرات والخطب · أرشيف شخصي`),
         M, H - 48, { width: CW, align: 'center', lineBreak: false });
     }
   };
 
   /* Cover */
   doc.font('Naskh').fontSize(10).fillColor(accent);
-  doc.text(ar('أرشيف الحويني — للمحاضرات والخطب · أرشيف شخصي'), M, 140,
+  doc.text(ar('أرشيف الشيخ أبو إسحاق الحويني – رحمه الله — للمحاضرات والخطب · أرشيف شخصي'), M, 140,
     { width: CW, align: 'center', lineBreak: false });
   doc.moveTo(M, 172).lineTo(W - M, 172).strokeColor(accent).lineWidth(1.2).stroke();
   const titleLines = wrap(doc, CW, lec.title || 'مادة بدون عنوان', 24);
@@ -238,7 +238,7 @@ async function exportDocx(lectureId, outPath) {
       color: opts.color || '1A1A1A', rightToLeft: true })],
   });
   const children = [
-    rtl('أرشيف الحويني — للمحاضرات والخطب · أرشيف شخصي', { center: true, size: 20, color: '4F7D5B' }),
+    rtl('أرشيف الشيخ أبو إسحاق الحويني – رحمه الله — للمحاضرات والخطب · أرشيف شخصي', { center: true, size: 20, color: '4F7D5B' }),
     new Paragraph({ spacing: { before: 400 } }),
     rtl(lec.title || 'مادة بدون عنوان', { center: true, size: 44, bold: true }),
     ...(lec.description ? [rtl(lec.description, { center: true, size: 24, color: '444444' })] : []),

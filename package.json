@@ -2,7 +2,7 @@
   "name": "huwayni-archive",
   "version": "1.0.0",
   "private": true,
-  "description": "أرشيف الحويني — للمحاضرات والخطب",
+  "description": "أرشيف الشيخ أبو إسحاق الحويني – رحمه الله — للمحاضرات والخطب",
   "scripts": {
     "start": "node src/server/index.js",
     "test:asr": "node scripts/test_asr.js",

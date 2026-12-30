@@ -635,4 +635,4 @@ app.post('/api/archive/import', async (req, res) => {
 const CLIENT_DIST = path.join(__dirname, '..', 'client', 'dist');
 if (fs.existsSync(CLIENT_DIST)) app.use(express.static(CLIENT_DIST));
 
-app.listen(PORT, '127.0.0.1', () => console.log(`أرشيف الحويني API on http://127.0.0.1:${PORT}`));
+app.listen(PORT, '127.0.0.1', () => console.log(`أرشيف الشيخ أبو إسحاق الحويني – رحمه الله API on http://127.0.0.1:${PORT}`));

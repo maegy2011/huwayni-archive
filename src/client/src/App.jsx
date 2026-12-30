@@ -83,7 +83,7 @@ export default function App() {
         const r = await post('/api/lock/verify', { passphrase: lockPass });
         if (r.ok) { setLocked(false); setLockPass(''); } else notify?.('كلمة المرور غير صحيحة');
       }}>
-        <div className="brand" style={{ marginBlockEnd: 16 }}><BrandLogo /> أرشيف الحويني</div>
+        <div className="brand" style={{ marginBlockEnd: 16, whiteSpace: 'normal', fontSize: 'var(--text-md)', lineHeight: 1.45 }}><BrandLogo /> أرشيف الشيخ أبو إسحاق الحويني – رحمه الله</div>
         <div className="field"><label>كلمة المرور المحلية</label>
           <input type="password" autoFocus value={lockPass} onChange={e => setLockPass(e.target.value)} /></div>
         <button className="btn primary" style={{ width: '100%' }} type="submit">دخول</button>
@@ -95,7 +95,7 @@ export default function App() {
     <div className={`app-shell ${collapsed ? 'collapsed' : ''}`}>
       <aside className="sidebar" aria-label="القائمة الجانبية">
         <div className="row between" style={{ marginBlockEnd: 12 }}>
-          <span className="brand"><BrandLogo />{collapsed ? '' : 'أرشيف الحويني'}</span>
+          <span className="brand"><BrandLogo />{collapsed ? '' : 'أرشيف الشيخ أبو إسحاق الحويني – رحمه الله'}</span>
           <button className="icon-btn" onClick={() => setCollapsed(c => !c)} title="طيّ القائمة">
             {collapsed ? <PanelLeftOpen size={16} /> : <PanelLeftClose size={16} />}
           </button>
@@ -116,7 +116,7 @@ export default function App() {
       <div style={{ minWidth: 0 }}>
         <header className="header">
           <button className="icon-btn" onClick={() => go('library')} title="المكتبة"><BrandLogo /></button>
-          <div className="brand" style={{ display: 'none' }}>أرشيف الحويني</div>
+          <div className="brand" style={{ display: 'none' }}>أرشيف الشيخ أبو إسحاق الحويني – رحمه الله</div>
           <div className="global-search">
             <input value={query} onFocus={() => setSearchOpen(true)} onChange={e => { setQuery(e.target.value); setSearchOpen(true); }}
               aria-label="بحث شامل" />
