@@ -8,6 +8,25 @@ export function shortTime(sec = 0) {
   const m = Math.floor(s / 60);
   return toHindiDigits(`${m}:${String(s % 60).padStart(2, '0')}`);
 }
+/** Replace only the retranscribed span, preserving earlier (and, for a bounded span, later) sentences. */
+export function mergeRetranscribedSegments(oldSegments = [], proposal = [], startMs, endMs = null) {
+  const start = Math.max(0, Math.round(startMs));
+  const end = endMs == null ? null : Math.max(start, Math.round(endMs));
+  const before = [], after = [];
+  for (const s of oldSegments) {
+    const a = Math.round(s.start_ms), b = Math.round(s.end_ms);
+    if (b <= start) before.push({ ...s, start_ms: a, end_ms: b });
+    else if (a < start) before.push({ ...s, start_ms: a, end_ms: start });
+    if (end !== null) {
+      if (a >= end) after.push({ ...s, start_ms: a, end_ms: b });
+      else if (b > end) after.push({ ...s, start_ms: end, end_ms: b });
+    }
+  }
+  return [...before, ...proposal, ...after]
+    .filter(s => s.end_ms > s.start_ms && String(s.text || '').trim())
+    .sort((x, y) => x.start_ms - y.start_ms)
+    .map((s, idx) => ({ ...s, idx }));
+}
 /** WCAG contrast guard for customizable accent colors. */
 export function relativeLuminance(rgb) {
   const lin = rgb.map(v => { const c = v / 255; return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; });

@@ -152,11 +152,15 @@ async function retranscribeRange(lectureId, startSec, endSec) {
   if (!lec) throw new Error('lecture not found');
   const src = lec.audio_path || lec.original_path;
   if (!src || !fs.existsSync(src)) throw new Error('audio is unavailable (text-only media state)');
-  const s = Math.max(0, Number(startSec));
-  const d = Math.max(0.2, Number(endSec) - s);
+  const s = Math.max(0, Number(startSec) || 0);
+  /* Omitted/null endSec means "from s to the end of the media" (no -t). */
+  const hasEnd = endSec !== null && endSec !== undefined && endSec !== '' && Number.isFinite(Number(endSec));
   const tmp = path.join(DATA_DIR, 'media', lectureId, `_range_${Date.now()}.f32`);
+  const args = ['-ss', String(s), '-i', src];
+  if (hasEnd) args.push('-t', String(Math.max(0.2, Number(endSec) - s)));
+  args.push('-vn', '-f', 'f32le', '-ac', '1', '-ar', '16000', tmp);
   try {
-    runFfmpeg(['-ss', String(s), '-i', src, '-t', String(d), '-vn', '-f', 'f32le', '-ac', '1', '-ar', '16000', tmp]);
+    runFfmpeg(args);
     const res = runAsr(tmp);
     return res.segments.map(seg => ({
       start_ms: Math.round((s + seg.start) * 1000),

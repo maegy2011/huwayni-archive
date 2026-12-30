@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { X, Download, FileText, FileAudio, Trash2, RefreshCw, Check, Search } from 'lucide-react';
 import { get, post, put, del, url } from '../api';
 import ConfirmDialog from './ConfirmDialog';
-import { hms } from '../utils';
+import { hms, mergeRetranscribedSegments } from '../utils';
 
 const Backdrop = ({ children, onClose }) => (
   <div className="sheet-backdrop" onClick={e => e.target === e.currentTarget && onClose?.()}>
@@ -81,48 +81,69 @@ export function SyncReviewSheet({ lecture, onClose, onSaved, onToast }) {
 }
 
 export function RetranscribeSheet({ lecture, onClose, onToast, onSaved }) {
+  const [mode, setMode] = useState('range'); // range | to_end
   const [start, setStart] = useState(0);
   const [end, setEnd] = useState(Math.min(30, lecture.duration_sec || 30));
   const [proposal, setProposal] = useState(null);
   const [busy, setBusy] = useState(false);
+  const startSec = Number(start);
+  const endSec = mode === 'to_end' ? null : Number(end);
+  const valid = Number.isFinite(startSec) && startSec >= 0 &&
+    (mode === 'to_end' || (Number.isFinite(endSec) && endSec > startSec));
   const run = async () => {
-    setBusy(true);
-    try { const r = await post(`/api/lectures/${lecture.id}/retranscribe`, { start_sec: Number(start), end_sec: Number(end) }); setProposal(r.segments); }
-    catch (e) { onToast?.(e.message); } finally { setBusy(false); }
+    if (!valid || busy) return;
+    setBusy(true); setProposal(null);
+    try {
+      const r = await post(`/api/lectures/${lecture.id}/retranscribe`, { start_sec: startSec, end_sec: endSec });
+      setProposal(r.segments);
+    } catch (e) { onToast?.(e.message); } finally { setBusy(false); }
   };
   const apply = async () => {
+    if (!proposal?.length || busy) return;
+    setBusy(true);
     try {
-      const merged = [...(lecture.segments || [])];
-      for (const p of proposal) {
-        const idx = merged.findIndex(s => s.start_ms >= p.start_ms && s.start_ms <= p.end_ms);
-        const item = { idx: idx >= 0 ? merged[idx].idx : merged.length, start_ms: p.start_ms, end_ms: p.end_ms, text: p.text };
-        if (idx >= 0) merged[idx] = item; else merged.push(item);
-      }
-      merged.sort((a, b) => a.start_ms - b.start_ms);
-      const normalized = merged.map((s, idx) => ({ ...s, idx }));
+      const normalized = mergeRetranscribedSegments(
+        lecture.segments || [], proposal,
+        Math.round(startSec * 1000), endSec == null ? null : Math.round(endSec * 1000));
       await put(`/api/lectures/${lecture.id}/segments`, { segments: normalized });
       await put(`/api/lectures/${lecture.id}/approved`, {
         text: normalized.map(s => s.text).join('\n'), kind: 're_asr',
-        note: { start_sec: Number(start), end_sec: Number(end) },
+        note: { start_sec: startSec, end_sec: endSec, mode },
       });
-      onToast?.('طُبّق تصحيح إعادة التفريغ كمراجعة صريحة · الأصل محفوظ'); onSaved?.(); onClose?.();
+      onToast?.(mode === 'to_end' ? 'طُبّق إعادة التفريغ حتى النهاية كمراجعة صريحة · الأصل محفوظ'
+        : 'طُبّق تصحيح إعادة التفريغ كمراجعة صريحة · الأصل محفوظ');
+      onSaved?.(); onClose?.();
     } catch (e) { onToast?.(e.message); }
+    finally { setBusy(false); }
   };
   return (
     <Backdrop onClose={onClose}>
       <Head title="إعادة تفريغ مقطع" onClose={onClose} />
       <div className="sheet-body">
         <p className="small muted" style={{ marginBlockEnd: 12 }}>يعيد TinyASR على النطاق المحدد من الصوت الأصلي فقط، ثم يعرض المقترح قبل التطبيق.</p>
-        <div className="row wrap">
-          <div className="field" style={{ margin: 0, flex: '1 1 96px' }}><label>من (ثانية)</label><input type="number" step="0.5" value={start} onChange={e => setStart(e.target.value)} /></div>
-          <div className="field" style={{ margin: 0, flex: '1 1 96px' }}><label>إلى (ثانية)</label><input type="number" step="0.5" value={end} onChange={e => setEnd(e.target.value)} /></div>
-          <button className="btn primary" onClick={run} disabled={busy} style={{ alignSelf: 'end', flex: '0 1 auto' }}><RefreshCw size={14} /> تفريغ المقطع</button>
+        <div className="row wrap" style={{ marginBlockEnd: 12, gap: 6 }}>
+          <button className={`chip ${mode === 'range' ? 'active' : ''}`} onClick={() => { setMode('range'); setProposal(null); }}>مقطع محدد (من ← إلى)</button>
+          <button className={`chip ${mode === 'to_end' ? 'active' : ''}`} onClick={() => { setMode('to_end'); setProposal(null); }}>من ثانية حتى النهاية</button>
         </div>
+        <div className="row wrap">
+          <div className="field" style={{ margin: 0, flex: '1 1 96px' }}><label>من (ثانية)</label><input type="number" min="0" step="0.5" value={start} onChange={e => { setStart(e.target.value); setProposal(null); }} /></div>
+          {mode === 'range' && <div className="field" style={{ margin: 0, flex: '1 1 96px' }}><label>إلى (ثانية)</label><input type="number" min="0" step="0.5" value={end} onChange={e => { setEnd(e.target.value); setProposal(null); }} /></div>}
+        </div>
+        <p className="small muted mt-2">
+          {mode === 'to_end'
+            ? `سيُعاد التفريغ من ${hms(startSec)} حتى نهاية المادة${lecture.duration_sec ? ` (${hms(lecture.duration_sec)})` : ''}، مع استبدال الجمل من هذه النقطة فصاعداً.`
+            : `سيُعاد التفريغ من ${hms(startSec)} إلى ${hms(endSec)} فقط، مع الإبقاء على ما قبله وبعده.`}
+        </p>
+        {!valid && <p className="small" style={{ color: 'var(--destructive)' }}>تحقق من الثواني: «إلى» يجب أن تكون أكبر من «من».</p>}
         {proposal && <div className="mt-4">
           <h3 className="small">المقترح ({proposal.length} جملة)</h3>
           <div className="diff-box reader mt-2">{proposal.map(p => `${hms(p.start_ms / 1000)}  ${p.text}`).join('\n') || 'لم يُتعرف على كلام في هذا النطاق'}</div>
-          <button className="btn primary mt-4" onClick={apply} disabled={!proposal.length}>تطبيق كمراجعة صريحة</button>
         </div>}
+      </div>
+      <div className="sheet-foot">
+        <button className="btn primary" onClick={run} disabled={!valid || busy}><RefreshCw size={14} /> {busy ? 'جارٍ التفريغ…' : 'تفريغ'}</button>
+        {proposal && <button className="btn" onClick={apply} disabled={!proposal.length || busy}>تطبيق كمراجعة صريحة</button>}
+        <button className="btn" onClick={onClose} disabled={busy}>إلغاء</button>
       </div>
     </Backdrop>
   );
