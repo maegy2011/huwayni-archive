@@ -10,11 +10,15 @@ import SettingsScreen from './screens/SettingsScreen';
 import { SearchOverlay } from './components/Sheets';
 import { onColor } from './utils';
 
+/** Rectangular, transparent, theme-aware Kufic wordmark; inherits live olive/brass/ink tokens. */
 function BrandLogo() {
-  return <>
-    <img className="brand-logo brand-logo-dark" src="./brand/logo-mark-dark.png" alt="أرشيف الحويني" />
-    <img className="brand-logo brand-logo-light" src="./brand/logo-mark-light.png" alt="" aria-hidden="true" />
-  </>;
+  return (
+    <svg className="brand-logo" viewBox="0 0 240 136" role="img" aria-label="أرشيف الحويني" preserveAspectRatio="xMidYMid meet">
+      <text x="120" y="54" textAnchor="middle" className="brand-logo-top">أَرْشِيف</text>
+      <line x1="34" y1="72" x2="206" y2="72" className="brand-logo-rule" />
+      <text x="120" y="118" textAnchor="middle" className="brand-logo-main">الْحُوَيْنِي</text>
+    </svg>
+  );
 }
 
 const NAV = [
@@ -117,7 +121,7 @@ export default function App() {
           <div className="brand" style={{ display: 'none' }}>أرشيف الحويني</div>
           <div className="global-search">
             <input value={query} onFocus={() => setSearchOpen(true)} onChange={e => { setQuery(e.target.value); setSearchOpen(true); }}
-              placeholder="ابحث في المتن والملاحظات والعنوان… (/)" aria-label="بحث شامل" />
+              aria-label="بحث شامل" />
           </div>
           <div className="header-actions">
             {installEvent && <button className="icon-btn" title="تثبيت التطبيق" aria-label="تثبيت التطبيق"

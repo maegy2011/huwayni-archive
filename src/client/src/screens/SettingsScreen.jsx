@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { KeyRound, RefreshCw, PlugZap, Download, Upload, Palette, Lock } from 'lucide-react';
-import { api, get, put, patch, url } from '../api';
+import { KeyRound, RefreshCw, PlugZap, Download, Upload, Palette, Lock, ImagePlus, Trash2 } from 'lucide-react';
+import { api, get, put, patch, del, sendBlob, url } from '../api';
 import ConfirmDialog from '../components/ConfirmDialog';
 import { PRESETS, contrastRatio, hexToRgb, onColor } from '../utils';
 
@@ -19,9 +19,37 @@ export default function SettingsScreen({ theme, setTheme, onToast, onDirty }) {
   const [importing, setImporting] = useState(false);
   const [unlockConfirm, setUnlockConfirm] = useState(false);
   const [unlocking, setUnlocking] = useState(false);
+  const [sheikhs, setSheikhs] = useState([]);
+  const [shName, setShName] = useState('');
+  const [shFile, setShFile] = useState(null);
+  const [shBusy, setShBusy] = useState(false);
+  const [shDelete, setShDelete] = useState(null);
 
-  const load = () => Promise.all([get('/api/settings'), get('/api/nim/models').catch(() => ({ models: [] }))])
-    .then(([s, m]) => { setNim(s.nim); setModels(m.models || []); if (s.theme?.lock) setLockOn(true); });
+  const load = () => Promise.all([
+    get('/api/settings'),
+    get('/api/nim/models').catch(() => ({ models: [] })),
+    get('/api/covers/sheikhs').catch(() => ({ sheikhs: [] })),
+  ]).then(([s, m, c]) => {
+    setNim(s.nim); setModels(m.models || []); setSheikhs(c.sheikhs || []);
+    if (s.theme?.lock) setLockOn(true);
+  });
+  const saveSheikh = async () => {
+    const n = shName.trim();
+    if (!n || !shFile || shBusy) return;
+    setShBusy(true);
+    try {
+      await sendBlob(`/api/covers/sheikhs?name=${encodeURIComponent(n)}`, shFile, 'POST', shFile.type || 'application/octet-stream');
+      setShName(''); setShFile(null); load(); onToast?.(`حُفظت صورة «${n}»`); onDirty?.();
+    } catch (e) { onToast?.(e.message); } finally { setShBusy(false); }
+  };
+  const removeSheikh = async () => {
+    if (!shDelete || shBusy) return;
+    setShBusy(true);
+    try {
+      await del(`/api/covers/sheikhs/${encodeURIComponent(shDelete)}`, { confirm: 'DELETE' });
+      setShDelete(null); load(); onToast?.('حُذفت صورة الشيخ'); onDirty?.();
+    } catch (e) { onToast?.(e.message); } finally { setShBusy(false); }
+  };
   useEffect(() => { load(); }, []);
 
   const saveKey = async () => {
@@ -141,6 +169,24 @@ export default function SettingsScreen({ theme, setTheme, onToast, onDirty }) {
         <p className="small muted mt-2">يشمل قاعدة SQLite + الوسائط + الملاحظات + السلاسل + التوقيتات، مع تحقق SHA-256 ونسخة أمان تلقائية قبل الاستيراد.</p>
       </section>
 
+      <section className="card" style={{ marginBlockEnd: 16 }}>
+        <div className="row" style={{ marginBlockEnd: 12 }}><ImagePlus size={17} style={{ color: 'var(--olive)' }} /><h2 style={{ fontSize: 'var(--text-lg)', fontWeight: 600 }}>صور الشيوخ الافتراضية</h2></div>
+        <p className="small muted" style={{ marginBlockEnd: 12 }}>ارفع صورة باسم أي شيخ (مثل «الحويني»)، ثم طبّقها على أي مادة من شاشة المادة؛ ويمكن رفع صورة يدوية خاصة لكل مادة.</p>
+        <div className="row wrap" style={{ gap: 8, marginBlockEnd: 12 }}>
+          <input value={shName} onChange={e => setShName(e.target.value)} placeholder="اسم الشيخ" aria-label="اسم الشيخ" style={{ flex: '1 1 140px' }} />
+          <input type="file" accept="image/*" onChange={e => setShFile(e.target.files?.[0] || null)} aria-label="صورة الشيخ" style={{ flex: '1 1 160px' }} />
+          <button className="btn sm primary" onClick={saveSheikh} disabled={!shName.trim() || !shFile || shBusy}><Upload size={14} /> حفظ</button>
+        </div>
+        <div style={{ display: 'grid', gap: 6 }}>
+          {sheikhs.map(s => <div key={s.name} className="picker-row">
+            <img src={s.url} alt="" style={{ width: 44, height: 44, borderRadius: 6, objectFit: 'cover', flex: '0 0 auto' }} />
+            <span style={{ flex: 1, minWidth: 0, overflowWrap: 'anywhere' }}>{s.name}</span>
+            <button className="icon-btn danger" title={`حذف صورة ${s.name}`} onClick={() => setShDelete(s.name)}><Trash2 size={15} /></button>
+          </div>)}
+          {!sheikhs.length && <p className="small muted">لا صور محفوظة بعد.</p>}
+        </div>
+      </section>
+
       <section className="card">
         <div className="row" style={{ marginBlockEnd: 12 }}><Lock size={17} style={{ color: 'var(--olive)' }} /><h2 style={{ fontSize: 'var(--text-lg)', fontWeight: 600 }}>القفل المحلي</h2></div>
         <div className="row wrap">
@@ -157,6 +203,10 @@ export default function SettingsScreen({ theme, setTheme, onToast, onDirty }) {
         details={importFile?.name}
         confirmLabel="بدء الاستيراد" busy={importing}
         onConfirm={importZip} onClose={() => setImportFile(null)} />
+      <ConfirmDialog open={!!shDelete} title="حذف صورة الشيخ؟"
+        message="تُحذف الصورة الافتراضية من الجهاز، وتعود المواد التي تستخدمها إلى الغلاف الافتراضي."
+        details={shDelete} requireText="حذف" confirmLabel="حذف الصورة" busy={shBusy}
+        onClose={() => setShDelete(null)} onConfirm={removeSheikh} />
       <ConfirmDialog open={unlockConfirm} title="إلغاء القفل المحلي؟"
         message="سيُزال قفل كلمة المرور عن هذا الأرشيف حتى يُعاد تفعيله."
         requireText="إلغاء القفل" confirmLabel="إلغاء القفل" busy={unlocking}

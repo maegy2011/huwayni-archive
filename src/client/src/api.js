@@ -22,4 +22,6 @@ export const post = (p, body) => api(p, { method: 'POST', body: JSON.stringify(b
 export const put = (p, body) => api(p, { method: 'PUT', body: body instanceof Blob || typeof body === 'string' ? body : JSON.stringify(body ?? {}) });
 export const patch = (p, body) => api(p, { method: 'PATCH', body: JSON.stringify(body ?? {}) });
 export const del = (p, body) => api(p, { method: 'DELETE', ...(body !== undefined ? { body: JSON.stringify(body) } : {}) });
+export const sendBlob = (p, blob, method = 'POST', contentType = 'application/octet-stream') =>
+  api(p, { method, body: blob, raw: true, headers: { 'Content-Type': contentType } });
 export const url = (p) => BASE + p;

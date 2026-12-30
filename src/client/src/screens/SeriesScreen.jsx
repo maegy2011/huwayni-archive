@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Plus, Pencil, Trash2, ArrowUp, ArrowDown, X, Check } from 'lucide-react';
 import { get, post, patch, put, del } from '../api';
 import ConfirmDialog from '../components/ConfirmDialog';
+import { SeriesPickerSheet } from '../components/Sheets';
 
 export default function SeriesScreen({ onOpen, onToast, onDirty }) {
   const [series, setSeries] = useState([]);
@@ -11,6 +12,8 @@ export default function SeriesScreen({ onOpen, onToast, onDirty }) {
   const [desc, setDesc] = useState('');
   const [deleteTarget, setDeleteTarget] = useState(null);
   const [deleting, setDeleting] = useState(false);
+  const [picker, setPicker] = useState(null);
+  const [itemQuery, setItemQuery] = useState({});
   const load = () => Promise.all([get('/api/series'), get('/api/lectures')]).then(([s, l]) => { setSeries(s); setLectures(l); });
   useEffect(() => { load(); }, []);
   const save = async () => {
@@ -35,11 +38,6 @@ export default function SeriesScreen({ onOpen, onToast, onDirty }) {
     [ids[idx], ids[j]] = [ids[j], ids[idx]];
     await put(`/api/series/${s.id}/items`, { lecture_ids: ids }); load();
   };
-  const addLecture = async (s, lectureId) => {
-    if (!lectureId) return;
-    await put(`/api/series/${s.id}/items`, { lecture_ids: [...s.items.map(i => i.lecture_id), lectureId] });
-    load(); onDirty?.(); onToast?.('أُضيفت المادة للسلسلة');
-  };
   return (
     <div className="page">
       <div className="row between" style={{ marginBlockEnd: 20 }}>
@@ -63,10 +61,16 @@ export default function SeriesScreen({ onOpen, onToast, onDirty }) {
                 <button className="icon-btn" title="حذف السلسلة" onClick={() => setDeleteTarget(s)}><Trash2 size={15} /></button>
               </div>
             </div>
+            <div className="field mt-4" style={{ marginBlockEnd: 8 }}>
+              <input value={itemQuery[s.id] || ''} onChange={e => setItemQuery(q => ({ ...q, [s.id]: e.target.value }))}
+                placeholder="ابحث في مواد السلسلة…" aria-label={`بحث في ${s.title}`} />
+            </div>
             <div style={{ display: 'grid', gap: 6, marginBlockStart: 12 }}>
               {s.items.map((it, idx) => {
                 const l = lectures.find(x => x.id === it.lecture_id);
                 if (!l) return null;
+                const tq = (itemQuery[s.id] || '').trim();
+                if (tq && !(l.title || '').includes(tq) && !(l.description || '').includes(tq) && !(l.tags || []).some(t => t.includes(tq))) return null;
                 return <div key={it.lecture_id} className="row wrap between note-card">
                   <button style={{ textAlign: 'right', flex: '1 1 120px', minWidth: 0, overflowWrap: 'anywhere' }} onClick={() => onOpen(l.id)}>{idx + 1}. {l.title}</button>
                   <div className="row" style={{ gap: 2 }}>
@@ -79,14 +83,13 @@ export default function SeriesScreen({ onOpen, onToast, onDirty }) {
                 </div>;
               })}
             </div>
-            <select className="chip mt-4" value="" onChange={e => addLecture(s, e.target.value)} aria-label="إضافة مادة للسلسلة">
-              <option value="">+ إضافة مادة إلى السلسلة…</option>
-              {lectures.filter(l => !s.items.some(i => i.lecture_id === l.id)).map(l => <option key={l.id} value={l.id}>{l.title}</option>)}
-            </select>
+            <button className="btn sm mt-4" onClick={() => setPicker(s)}><Plus size={14} /> إضافة مواد (بحث وتحديد متعدد)</button>
           </section>
         ))}
         {!series.length && <p className="empty">لا سلاسل بعد — أنشئ سلسلة لتنظيم المحاضرات</p>}
       </div>
+      {picker && <SeriesPickerSheet series={picker} lectures={lectures} onClose={() => setPicker(null)}
+        onSaved={() => { load(); onDirty?.(); }} onToast={onToast} />}
       <ConfirmDialog open={!!deleteTarget} danger title="حذف السلسلة؟"
         message="تُحذف السلسلة وترتيبها فقط؛ المواد وملفاتها تبقى محفوظة في المكتبة."
         details={deleteTarget?.title}

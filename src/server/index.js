@@ -15,8 +15,33 @@ const exporters = require('./exporters');
 const app = express();
 const PORT = Number(process.env.PORT || 3780);
 const UPLOAD_DIR = path.join(DATA_DIR, 'uploads');
+const COVERS_DIR = path.join(DATA_DIR, 'covers');
 fs.mkdirSync(UPLOAD_DIR, { recursive: true });
+fs.mkdirSync(COVERS_DIR, { recursive: true });
 app.use(express.json({ limit: '4mb' }));
+
+/* ---------- cover image helpers ---------- */
+const MAX_COVER_BYTES = 20 * 1024 * 1024;
+function imageType(buf) {
+  if (!Buffer.isBuffer(buf) || !buf.length) return null;
+  if (buf.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) return ['image/png', '.png'];
+  if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return ['image/jpeg', '.jpg'];
+  if (buf.subarray(0, 4).toString() === 'RIFF' && buf.subarray(8, 12).toString() === 'WEBP') return ['image/webp', '.webp'];
+  if (buf.subarray(0, 4).toString() === 'GIF8') return ['image/gif', '.gif'];
+  return null;
+}
+function getSheikhCovers() {
+  try { return JSON.parse(getSetting('sheikh_covers', '{}')); } catch { return {}; }
+}
+function saveSheikhCovers(map) { setSetting('sheikh_covers', JSON.stringify(map)); }
+function sendImage(res, file) {
+  if (!file || !fs.existsSync(file)) return res.status(404).json({ error: 'image not found' });
+  const ext = path.extname(file).toLowerCase();
+  const mime = { '.png': 'image/png', '.jpg': 'image/jpeg', '.webp': 'image/webp', '.gif': 'image/gif' }[ext] || 'application/octet-stream';
+  res.setHeader('Content-Type', mime);
+  res.setHeader('Cache-Control', 'private, max-age=3600');
+  fs.createReadStream(file).pipe(res);
+}
 
 /* Single-worker queue: TinyASR WASM holds ~100 MiB; never run two jobs at once. */
 const queue = [];
@@ -45,6 +70,17 @@ function serializeLecture(lec, { full = false } = {}) {
     silence_gaps: JSON.parse(lec.silence_gaps_json || '[]'),
     has_audio: !!(lec.audio_path && fs.existsSync(lec.audio_path)),
     has_original: !!(lec.original_path && fs.existsSync(lec.original_path)),
+    cover_sheikh: lec.cover_sheikh || '',
+    has_manual_cover: !!(lec.cover_path && fs.existsSync(lec.cover_path)),
+    cover_url: (() => {
+      if (lec.cover_path && fs.existsSync(lec.cover_path)) {
+        const mt = Math.floor(fs.statSync(lec.cover_path).mtimeMs);
+        return `/api/lectures/${lec.id}/cover?v=${mt}`;
+      }
+      const sh = (lec.cover_sheikh || '').trim();
+      if (sh && getSheikhCovers()[sh]) return `/api/covers/sheikhs/${encodeURIComponent(sh)}/image`;
+      return null;
+    })(),
   };
   delete out.tags_json; delete out.playback_prefs_json; delete out.silence_gaps_json;
   if (full) {
@@ -237,11 +273,83 @@ app.get('/api/lectures/:id', (req, res) => {
 app.patch('/api/lectures/:id', (req, res) => {
   const lec = getLecture(req.params.id);
   if (!lec) return res.status(404).json({ error: 'not found' });
-  const { title, description, category, tags } = req.body || {};
-  db.prepare('UPDATE lectures SET title=?, description=?, category=?, tags_json=?, updated_at=? WHERE id=?')
+  const { title, description, category, tags, cover_sheikh } = req.body || {};
+  const sheikh = cover_sheikh === undefined ? (lec.cover_sheikh || '') : String(cover_sheikh).trim();
+  db.prepare('UPDATE lectures SET title=?, description=?, category=?, tags_json=?, cover_sheikh=?, updated_at=? WHERE id=?')
     .run(title ?? lec.title, description ?? lec.description, category ?? lec.category,
-      JSON.stringify(tags ?? JSON.parse(lec.tags_json || '[]')), now(), lec.id);
+      JSON.stringify(tags ?? JSON.parse(lec.tags_json || '[]')), sheikh, now(), lec.id);
   rebuildSearchIndex();
+  res.json(serializeLecture(getLecture(lec.id)));
+});
+
+/* ---------- cover images: manual per lecture + named sheikh defaults ---------- */
+app.get('/api/covers/sheikhs', (_req, res) => {
+  const map = getSheikhCovers();
+  res.json({ sheikhs: Object.keys(map).sort((a, b) => a.localeCompare(b, 'ar')).map(name => ({
+    name, url: `/api/covers/sheikhs/${encodeURIComponent(name)}/image`,
+  })) });
+});
+app.post('/api/covers/sheikhs', express.raw({ type: '*/*', limit: String(MAX_COVER_BYTES) }), (req, res) => {
+  const name = String(req.query.name || '').trim();
+  const type = imageType(req.body);
+  if (!name) return res.status(400).json({ error: 'اسم الشيخ مطلوب' });
+  if (!type) return res.status(400).json({ error: 'صيغة الصورة غير مدعومة (PNG/JPEG/WebP/GIF)' });
+  if (req.body.length > MAX_COVER_BYTES) return res.status(413).json({ error: 'حجم الصورة كبير جداً' });
+  const map = getSheikhCovers();
+  if (map[name]?.file) { try { fs.unlinkSync(path.join(COVERS_DIR, map[name].file)); } catch {} }
+  const file = `sheikh-${uid()}${type[1]}`;
+  fs.writeFileSync(path.join(COVERS_DIR, file), req.body);
+  map[name] = { file, mime: type[0] };
+  saveSheikhCovers(map);
+  res.json({ name, url: `/api/covers/sheikhs/${encodeURIComponent(name)}/image` });
+});
+app.get('/api/covers/sheikhs/:name/image', (req, res) => {
+  let name;
+  try { name = decodeURIComponent(req.params.name); } catch { return res.status(400).json({ error: 'bad name' }); }
+  const entry = getSheikhCovers()[name];
+  if (!entry?.file) return res.status(404).json({ error: 'not found' });
+  sendImage(res, path.join(COVERS_DIR, path.basename(entry.file)));
+});
+app.delete('/api/covers/sheikhs/:name', (req, res) => {
+  if (!confirmed(req, res)) return;
+  let name;
+  try { name = decodeURIComponent(req.params.name); } catch { return res.status(400).json({ error: 'bad name' }); }
+  const map = getSheikhCovers();
+  if (!map[name]) return res.status(404).json({ error: 'not found' });
+  const file = map[name].file;
+  delete map[name];
+  saveSheikhCovers(map);
+  try { fs.unlinkSync(path.join(COVERS_DIR, path.basename(file))); } catch {}
+  db.prepare("UPDATE lectures SET cover_sheikh='' WHERE cover_sheikh=?").run(name);
+  res.json({ ok: true });
+});
+app.get('/api/lectures/:id/cover', (req, res) => {
+  const lec = getLecture(req.params.id);
+  if (!lec) return res.status(404).json({ error: 'not found' });
+  if (lec.cover_path && fs.existsSync(lec.cover_path)) return sendImage(res, lec.cover_path);
+  const sh = (lec.cover_sheikh || '').trim();
+  const entry = sh && getSheikhCovers()[sh];
+  if (entry?.file) return sendImage(res, path.join(COVERS_DIR, path.basename(entry.file)));
+  res.status(404).json({ error: 'no cover' });
+});
+app.put('/api/lectures/:id/cover', express.raw({ type: '*/*', limit: String(MAX_COVER_BYTES) }), (req, res) => {
+  const lec = getLecture(req.params.id);
+  if (!lec) return res.status(404).json({ error: 'not found' });
+  const type = imageType(req.body);
+  if (!type) return res.status(400).json({ error: 'صيغة الصورة غير مدعومة (PNG/JPEG/WebP/GIF)' });
+  if (req.body.length > MAX_COVER_BYTES) return res.status(413).json({ error: 'حجم الصورة كبير جداً' });
+  if (lec.cover_path) { try { fs.unlinkSync(lec.cover_path); } catch {} }
+  const file = path.join(COVERS_DIR, `lec-${lec.id}-${uid()}${type[1]}`);
+  fs.writeFileSync(file, req.body);
+  db.prepare('UPDATE lectures SET cover_path=?, updated_at=? WHERE id=?').run(file, now(), lec.id);
+  res.json(serializeLecture(getLecture(lec.id)));
+});
+app.delete('/api/lectures/:id/cover', (req, res) => {
+  if (!confirmed(req, res)) return;
+  const lec = getLecture(req.params.id);
+  if (!lec) return res.status(404).json({ error: 'not found' });
+  if (lec.cover_path) { try { fs.unlinkSync(lec.cover_path); } catch {} }
+  db.prepare('UPDATE lectures SET cover_path=NULL, updated_at=? WHERE id=?').run(now(), lec.id);
   res.json(serializeLecture(getLecture(lec.id)));
 });
 app.delete('/api/lectures/:id', (req, res) => {
@@ -263,7 +371,7 @@ app.delete('/api/lectures/:id', (req, res) => {
   for (const target of [
     path.join(DATA_DIR, 'media', lec.id),
     path.join(DATA_DIR, 'exports', lec.id),
-    lec.original_path, lec.audio_path,
+    lec.original_path, lec.audio_path, lec.cover_path,
   ]) {
     if (target) { try { removeWithinData(target, removed); } catch (err) { console.error('delete file error', err.message); } }
   }

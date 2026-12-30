@@ -328,6 +328,7 @@ async function exportArchiveZip(outPath) {
   files.push({ path: 'archive.sqlite', abs: snapshot, size: fs.statSync(snapshot).size, sha256: sha256File(snapshot) });
   collect(path.join(DATA_DIR, 'media'), 'media');
   collect(path.join(DATA_DIR, 'fonts'), 'fonts');
+  collect(path.join(DATA_DIR, 'covers'), 'covers');
   const manifest = {
     app: 'huwayni-archive', schema_version: 1, created_at: now(),
     counts: {

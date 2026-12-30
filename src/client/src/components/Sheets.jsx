@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import { X, Download, FileText, FileAudio, Trash2, RefreshCw, Check, Search } from 'lucide-react';
-import { get, post, put, del, url } from '../api';
+import { X, Download, FileText, FileAudio, Trash2, RefreshCw, Check, Search, ImagePlus, Upload } from 'lucide-react';
+import { get, post, put, patch, del, sendBlob, url } from '../api';
 import ConfirmDialog from './ConfirmDialog';
 import { hms, mergeRetranscribedSegments } from '../utils';
 
@@ -209,6 +209,167 @@ export function ExportSheet({ lecture, onClose, onToast }) {
         onConfirm={() => applyMedia(mediaState)}
       />
     </>
+  );
+}
+
+/** Manual cover per lecture + named sheikh default covers. */
+export function CoverSheet({ lecture, onClose, onSaved, onToast }) {
+  const [sheikhs, setSheikhs] = useState([]);
+  const [file, setFile] = useState(null);
+  const [preview, setPreview] = useState('');
+  const [name, setName] = useState('');
+  const [sheikhFile, setSheikhFile] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [removeConfirm, setRemoveConfirm] = useState(false);
+  const loadSheikhs = () => get('/api/covers/sheikhs').then(r => setSheikhs(r.sheikhs || [])).catch(() => {});
+  useEffect(() => { loadSheikhs(); }, []);
+  useEffect(() => {
+    if (!file) { setPreview(''); return; }
+    const u = URL.createObjectURL(file);
+    setPreview(u);
+    return () => URL.revokeObjectURL(u);
+  }, [file]);
+
+  const saveManual = async () => {
+    if (!file || busy) return;
+    setBusy(true);
+    try {
+      await sendBlob(`/api/lectures/${lecture.id}/cover`, file, 'PUT', file.type || 'application/octet-stream');
+      onToast?.('حُفظت صورة المادة'); onSaved?.(); onClose?.();
+    } catch (e) { onToast?.(e.message); } finally { setBusy(false); }
+  };
+  const removeManual = async () => {
+    setBusy(true);
+    try {
+      await del(`/api/lectures/${lecture.id}/cover`, { confirm: 'DELETE' });
+      setRemoveConfirm(false); onToast?.('أُزيلت صورة المادة'); onSaved?.();
+    } catch (e) { onToast?.(e.message); } finally { setBusy(false); }
+  };
+  const chooseSheikh = async (sh) => {
+    try {
+      await patch(`/api/lectures/${lecture.id}`, { cover_sheikh: sh });
+      onToast?.(sh ? `صورة «${sh}» هي الآن الافتراضية لهذه المادة` : 'أُلغيت الصورة الافتراضية');
+      onSaved?.();
+    } catch (e) { onToast?.(e.message); }
+  };
+  const addSheikh = async () => {
+    const n = name.trim();
+    if (!n || !sheikhFile || busy) return;
+    setBusy(true);
+    try {
+      await sendBlob(`/api/covers/sheikhs?name=${encodeURIComponent(n)}`, sheikhFile, 'POST', sheikhFile.type || 'application/octet-stream');
+      setName(''); setSheikhFile(null); loadSheikhs();
+      onToast?.(`حُفظت صورة «${n}» كصورة افتراضية`);
+    } catch (e) { onToast?.(e.message); } finally { setBusy(false); }
+  };
+  return (
+    <>
+    <Backdrop onClose={onClose}>
+      <Head title="صورة المادة والصور الافتراضية" onClose={onClose} />
+      <div className="sheet-body">
+        <h3 className="small" style={{ marginBlockEnd: 8 }}>صورة يدوية لهذه المادة</h3>
+        <div className="row wrap" style={{ gap: 10 }}>
+          <div className="cover-frame" style={{ width: 148, height: 86 }}>
+            {preview || lecture.cover_url
+              ? <img src={preview || lecture.cover_url} alt="غلاف المادة" />
+              : <div className="cover-placeholder"><span>أ</span></div>}
+          </div>
+          <div style={{ flex: '1 1 160px', minWidth: 0, display: 'grid', gap: 8 }}>
+            <input type="file" accept="image/*" onChange={e => setFile(e.target.files?.[0] || null)} aria-label="اختيار صورة المادة" />
+            <div className="row wrap" style={{ gap: 6 }}>
+              <button className="btn sm primary" onClick={saveManual} disabled={!file || busy}><ImagePlus size={14} /> حفظ صورة المادة</button>
+              {lecture.has_manual_cover && <button className="btn sm danger" onClick={() => setRemoveConfirm(true)} disabled={busy}><Trash2 size={14} /> إزالة</button>}
+            </div>
+          </div>
+        </div>
+
+        <h3 className="small" style={{ marginBlock: '18px 8px' }}>صورة افتراضية لشيخ</h3>
+        <div className="row wrap between" style={{ gap: 6, marginBlockEnd: 8 }}>
+          <button className={`chip ${!lecture.cover_sheikh ? 'active' : ''}`} onClick={() => chooseSheikh('')}>بدون صورة شيخ</button>
+          <span className="small muted">الصورة اليدوية للمادة تتقدّم على صورة الشيخ</span>
+        </div>
+        <div style={{ display: 'grid', gap: 6 }}>
+          {sheikhs.map(s => (
+            <div key={s.name} className="picker-row">
+              <img src={s.url} alt="" style={{ width: 44, height: 44, borderRadius: 6, objectFit: 'cover', flex: '0 0 auto' }} />
+              <span style={{ flex: 1, minWidth: 0, overflowWrap: 'anywhere' }}>{s.name}</span>
+              <button className={`btn sm ${lecture.cover_sheikh === s.name ? 'primary' : ''}`}
+                onClick={() => chooseSheikh(s.name)}>{lecture.cover_sheikh === s.name ? 'مطبّقة' : 'تطبيق'}</button>
+            </div>
+          ))}
+          {!sheikhs.length && <p className="small muted">لا صور شيوخ محفوظة بعد — أضف صورة أدناه (مثل «الحويني» أو أي شيخ آخر).</p>}
+        </div>
+        <div className="field mt-4" style={{ marginBlockEnd: 0 }}>
+          <label>إضافة صورة شيخ جديد</label>
+          <div className="row wrap" style={{ gap: 6 }}>
+            <input value={name} onChange={e => setName(e.target.value)} placeholder="اسم الشيخ (مثلاً: الحويني)" style={{ flex: '1 1 140px' }} />
+            <input type="file" accept="image/*" onChange={e => setSheikhFile(e.target.files?.[0] || null)} aria-label="صورة الشيخ" style={{ flex: '1 1 140px' }} />
+            <button className="btn sm primary" onClick={addSheikh} disabled={!name.trim() || !sheikhFile || busy}><Upload size={14} /> حفظ</button>
+          </div>
+        </div>
+      </div>
+      <div className="sheet-foot"><button className="btn" onClick={onClose}>إغلاق</button></div>
+    </Backdrop>
+      <ConfirmDialog open={removeConfirm} title="إزالة صورة المادة؟"
+        message="تُحذف صورة هذه المادة من الجهاز؛ وإن كانت مضبوطة على صورة شيخ ستظهر صورة الشيخ بدلاً منها."
+        confirmLabel="إزالة الصورة" busy={busy} onClose={() => setRemoveConfirm(false)} onConfirm={removeManual} />
+    </>
+  );
+}
+
+/** Searchable multi-select picker for adding lectures to a series. */
+export function SeriesPickerSheet({ series, lectures, onClose, onSaved, onToast }) {
+  const [q, setQ] = useState('');
+  const [selected, setSelected] = useState([]);
+  const [busy, setBusy] = useState(false);
+  const existing = new Set((series.items || []).map(i => i.lecture_id));
+  const term = q.trim();
+  const candidates = lectures.filter(l => !existing.has(l.id) && (!term ||
+    (l.title || '').includes(term) || (l.description || '').includes(term) ||
+    (l.category || '').includes(term) || (l.tags || []).some(t => t.includes(term))));
+  const toggle = id => setSelected(s => s.includes(id) ? s.filter(x => x !== id) : [...s, id]);
+  const save = async () => {
+    if (!selected.length || busy) return;
+    setBusy(true);
+    try {
+      await put(`/api/series/${series.id}/items`, {
+        lecture_ids: [...(series.items || []).map(i => i.lecture_id), ...selected],
+      });
+      onToast?.(`أُضيفت ${selected.length} مادة إلى «${series.title}»`);
+      onSaved?.(); onClose?.();
+    } catch (e) { onToast?.(e.message); }
+    finally { setBusy(false); }
+  };
+  return (
+    <Backdrop onClose={onClose}>
+      <Head title={`إضافة مواد إلى «${series.title}»`} onClose={onClose} />
+      <div className="sheet-body">
+        <div className="field"><label>بحث في العنوان والوصف والتصنيف والوسوم</label>
+          <input value={q} onChange={e => setQ(e.target.value)} placeholder="اكتب للبحث…" aria-label="بحث المواد" autoFocus />
+        </div>
+        <div className="row wrap between small muted" style={{ marginBlockEnd: 8 }}>
+          <span>{candidates.length} مادة متاحة</span><span>المحدد: {selected.length}</span>
+        </div>
+        <div style={{ display: 'grid', gap: 6 }}>
+          {candidates.map(l => (
+            <label key={l.id} className="picker-row">
+              <input type="checkbox" checked={selected.includes(l.id)} onChange={() => toggle(l.id)} />
+              <span style={{ minWidth: 0, flex: 1, overflowWrap: 'anywhere' }}>
+                <strong>{l.title}</strong>
+                <span className="small muted" style={{ display: 'block' }}>{l.category || 'مادة'} · <span className="num">{hms(l.duration_sec)}</span></span>
+              </span>
+            </label>
+          ))}
+          {!candidates.length && <p className="empty">لا مواد مطابقة للبحث</p>}
+        </div>
+      </div>
+      <div className="sheet-foot">
+        <button className="btn primary" onClick={save} disabled={!selected.length || busy}>
+          <Check size={14} /> {busy ? 'جارٍ الإضافة…' : `إضافة المحدد (${selected.length})`}
+        </button>
+        <button className="btn" onClick={onClose} disabled={busy}>إلغاء</button>
+      </div>
+    </Backdrop>
   );
 }
 

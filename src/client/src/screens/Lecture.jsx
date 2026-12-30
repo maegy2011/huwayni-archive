@@ -1,12 +1,12 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { ArrowRight, ChevronDown, ChevronUp, Download, GitCompare, RefreshCw, SlidersHorizontal, Trash2 } from 'lucide-react';
+import { ArrowRight, ChevronDown, ChevronUp, Download, GitCompare, RefreshCw, SlidersHorizontal, Trash2, Image as ImageIcon } from 'lucide-react';
 import { get, del, post } from '../api';
 import PlayerDeck from '../components/PlayerDeck';
 import BlockEditor, { SyncView } from '../components/BlockEditor';
 import NoteCard from '../components/NoteCard';
 import NoteEditorSheet from '../components/NoteEditorSheet';
 import ConfirmDialog from '../components/ConfirmDialog';
-import { DiffSheet, SyncReviewSheet, RetranscribeSheet, ExportSheet } from '../components/Sheets';
+import { DiffSheet, SyncReviewSheet, RetranscribeSheet, ExportSheet, CoverSheet } from '../components/Sheets';
 
 export default function Lecture({ id, initialSec, onBack, onToast, onDirty }) {
   const [data, setData] = useState(null);
@@ -18,6 +18,7 @@ export default function Lecture({ id, initialSec, onBack, onToast, onDirty }) {
   const [notesOpen, setNotesOpen] = useState(false);
   const [confirm, setConfirm] = useState(null); // { kind: 'lecture' | 'note', target }
   const [deleting, setDeleting] = useState(false);
+  const [coverSheet, setCoverSheet] = useState(false);
 
   const load = useCallback(() => get(`/api/lectures/${id}`).then(setData).catch(e => onToast?.(e.message)), [id, onToast]);
   useEffect(() => { load(); }, [load]);
@@ -71,14 +72,23 @@ export default function Lecture({ id, initialSec, onBack, onToast, onDirty }) {
             onClick={() => setConfirm({ kind: 'lecture', target: data })}><Trash2 size={14} /> حذف</button>
         </div>
       </div>
-      <div>
-        <h1 style={{ fontSize: 'var(--text-2xl)', fontWeight: 600 }}>{data.title}</h1>
-        {data.description && <p className="muted mt-2">{data.description}</p>}
-        <div className="meta-line mt-2">
-          {data.category && <span>{data.category}</span>}
-          {(data.tags || []).map(t => <span key={t} className="chip" style={{ minHeight: 24, fontSize: '0.75rem' }}>#{t}</span>)}
-          <span className="seal">✓ تطابق الكلمات</span>
-          {data.jobs?.[0] && <span className="small muted">المعالجة: {data.jobs[0].status} {data.jobs[0].message}</span>}
+      <div className="row wrap" style={{ gap: 16, alignItems: 'flex-start' }}>
+        <div className="cover-frame" style={{ width: 176, height: 98 }}>
+          {data.cover_url ? <img src={data.cover_url} alt="غلاف المادة" /> : <div className="cover-placeholder"><span>أ</span></div>}
+        </div>
+        <div style={{ flex: '1 1 220px', minWidth: 0 }}>
+          <h1 style={{ fontSize: 'var(--text-2xl)', fontWeight: 600, overflowWrap: 'anywhere' }}>{data.title}</h1>
+          <button className="btn sm mt-2" onClick={() => setCoverSheet(true)}><ImageIcon size={14} /> صورة المادة / صورة الشيخ</button>
+          {data.description && <p className="muted mt-2">{data.description}</p>}
+          <div className="meta-line mt-2">
+            {data.category && <span>{data.category}</span>}
+            {data.cover_sheikh && <span>صورة الشيخ: {data.cover_sheikh}</span>}
+            <span className="seal">✓ تطابق الكلمات</span>
+            {data.jobs?.[0] && <span className="small muted">المعالجة: {data.jobs[0].status} {data.jobs[0].message}</span>}
+          </div>
+          {(data.tags || []).length > 0 && <div className="tags-strip mt-2">
+            {(data.tags || []).map(t => <span key={t} className="chip" style={{ minHeight: 24, fontSize: '0.75rem' }}>#{t}</span>)}
+          </div>}
         </div>
       </div>
 
@@ -140,6 +150,8 @@ export default function Lecture({ id, initialSec, onBack, onToast, onDirty }) {
       {sheet === 'sync' && <SyncReviewSheet lecture={data} onClose={() => setSheet(null)} onSaved={() => { load(); onDirty?.(); }} onToast={onToast} />}
       {sheet === 'reasr' && <RetranscribeSheet lecture={data} onClose={() => setSheet(null)} onSaved={() => { load(); onDirty?.(); }} onToast={onToast} />}
       {sheet === 'export' && <ExportSheet lecture={data} onClose={() => setSheet(null)} onToast={onToast} />}
+      {coverSheet && <CoverSheet lecture={data} onClose={() => setCoverSheet(false)}
+        onSaved={() => { load(); onDirty?.(); }} onToast={onToast} />}
       <ConfirmDialog
         open={!!confirm}
         danger

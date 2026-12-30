@@ -23,6 +23,8 @@ CREATE TABLE IF NOT EXISTS lectures (
   media_state TEXT NOT NULL DEFAULT 'full', -- full | audio_only | text_only
   original_path TEXT,
   audio_path TEXT,
+  cover_path TEXT,
+  cover_sheikh TEXT NOT NULL DEFAULT '',
   original_mime TEXT,
   duration_sec REAL NOT NULL DEFAULT 0,
   last_position_sec REAL NOT NULL DEFAULT 0,
@@ -123,6 +125,11 @@ CREATE VIRTUAL TABLE IF NOT EXISTS fts_notes USING fts5(
   title, description, tags, category, body, tokenize='trigram'
 );
 `);
+
+/* Idempotent migrations for archives created before cover support. */
+try { db.exec("ALTER TABLE lectures ADD COLUMN cover_path TEXT"); } catch {}
+try { db.exec("ALTER TABLE lectures ADD COLUMN cover_sheikh TEXT NOT NULL DEFAULT ''"); } catch {}
+
 
 const now = () => new Date().toISOString();
 const uid = () => crypto.randomUUID();

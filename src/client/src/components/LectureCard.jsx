@@ -8,6 +8,11 @@ export default function LectureCard({ lecture, onOpen, onDelete }) {
   return (
     <article className="card lecture-card" onClick={() => onOpen(lecture.id)} tabIndex={0} role="button"
       onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onOpen(lecture.id); } }}>
+      <div className="cover-frame">
+        {lecture.cover_url
+          ? <img src={lecture.cover_url} alt="" loading="lazy" />
+          : <div className="cover-placeholder"><span>أ</span></div>}
+      </div>
       <div className="row between">
         <span className="meta-line">
           {state === 'full' ? <Video size={14} /> : state === 'audio_only' ? <FileAudio size={14} /> : <FileText size={14} />}
@@ -28,8 +33,8 @@ export default function LectureCard({ lecture, onOpen, onDelete }) {
       <div style={{ marginBlockStart: 'auto' }}>
         <SanadStrip duration={lecture.duration_sec} position={lecture.last_position_sec}
           notes={lecture.notes_preview || []} compact seal />
-        <div className="meta-line mt-2">
-          {(lecture.tags || []).slice(0, 3).map(t => <span key={t} className="chip" style={{ minHeight: 24, fontSize: '0.75rem' }}>{t}</span>)}
+        <div className="tags-strip mt-2">
+          {(lecture.tags || []).map(t => <span key={t} className="chip" style={{ minHeight: 24, fontSize: '0.75rem' }}>#{t}</span>)}
           {lecture.last_position_sec > 5 && <span>أكمل من <span className="num">{hms(lecture.last_position_sec)}</span></span>}
         </div>
       </div>
