@@ -70,6 +70,13 @@ const img = (p, method = 'POST') => call(p, {
     assert.equal(patchRes.data.cover_sheikh, name);
     console.log('4. lecture sheikh-default binding ok');
 
+    const unlink = await j(`/api/lectures/${lid}`, 'PATCH', { cover_sheikh: '' });
+    assert.equal(unlink.status, 200);
+    const orphan = await call(add.data.url);
+    assert.equal(orphan.status, 200, 'sheikh image must survive when no lecture references it');
+    await j(`/api/lectures/${lid}`, 'PATCH', { cover_sheikh: name });
+    console.log('5. unlinked sheikh image preserved');
+
     const manual = await img(`/api/lectures/${lid}/cover`, 'PUT');
     assert.equal(manual.status, 200, JSON.stringify(manual.data));
     assert.equal(manual.data.has_manual_cover, true);
@@ -77,7 +84,7 @@ const img = (p, method = 'POST') => call(p, {
     const lecImg = await call(manual.data.cover_url);
     assert.equal(lecImg.status, 200);
     assert.equal(Buffer.compare(lecImg.data, PNG), 0);
-    console.log('5. manual lecture cover upload + serve ok');
+    console.log('6. manual lecture cover upload + serve ok');
 
     const rmGuard = await j(`/api/lectures/${lid}/cover`, 'DELETE');
     assert.equal(rmGuard.status, 400);
@@ -85,13 +92,13 @@ const img = (p, method = 'POST') => call(p, {
     assert.equal(rm.status, 200);
     assert.equal(rm.data.has_manual_cover, false);
     assert.ok(rm.data.cover_url?.includes('/api/covers/sheikhs/'), 'should revert to sheikh default');
-    console.log('6. manual cover removal + fallback ok');
+    console.log('7. manual cover removal + fallback ok');
 
     const shRm = await j(`/api/covers/sheikhs/${encodeURIComponent(name)}`, 'DELETE', { confirm: 'DELETE' });
     assert.equal(shRm.status, 200);
     assert.equal((await j('/api/covers/sheikhs')).data.sheikhs.length, 0);
     assert.equal(fs.readdirSync(path.join(DATA_DIR, 'covers')).length, 0, 'cover files not cleaned');
-    console.log('7. sheikh cover deletion + file cleanup ok');
+    console.log('8. sheikh data deletion removes its image ok');
     console.log('ALL COVER CHECKS PASSED');
   } finally {
     srv.kill('SIGTERM');

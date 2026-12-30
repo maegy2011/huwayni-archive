@@ -204,7 +204,7 @@ export default function SettingsScreen({ theme, setTheme, onToast, onDirty }) {
         confirmLabel="بدء الاستيراد" busy={importing}
         onConfirm={importZip} onClose={() => setImportFile(null)} />
       <ConfirmDialog open={!!shDelete} title="حذف صورة الشيخ؟"
-        message="تُحذف الصورة الافتراضية من الجهاز، وتعود المواد التي تستخدمها إلى الغلاف الافتراضي."
+        message="تُحذف بيانات الشيخ وصورته من الجهاز، وتعود المواد التي كانت تستخدمها إلى الغلاف الافتراضي."
         details={shDelete} requireText="حذف" confirmLabel="حذف الصورة" busy={shBusy}
         onClose={() => setShDelete(null)} onConfirm={removeSheikh} />
       <ConfirmDialog open={unlockConfirm} title="إلغاء القفل المحلي؟"

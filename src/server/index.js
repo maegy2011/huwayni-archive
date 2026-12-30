@@ -296,7 +296,8 @@ app.post('/api/covers/sheikhs', express.raw({ type: '*/*', limit: String(MAX_COV
   if (!type) return res.status(400).json({ error: 'صيغة الصورة غير مدعومة (PNG/JPEG/WebP/GIF)' });
   if (req.body.length > MAX_COVER_BYTES) return res.status(413).json({ error: 'حجم الصورة كبير جداً' });
   const map = getSheikhCovers();
-  if (map[name]?.file) { try { fs.unlinkSync(path.join(COVERS_DIR, map[name].file)); } catch {} }
+  /* Never delete a sheikh image just because no lecture references it (or after replacement);
+     its file is removed only when the sheikh record itself is deleted. */
   const file = `sheikh-${uid()}${type[1]}`;
   fs.writeFileSync(path.join(COVERS_DIR, file), req.body);
   map[name] = { file, mime: type[0] };

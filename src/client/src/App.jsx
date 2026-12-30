@@ -121,7 +121,7 @@ export default function App() {
           <div className="brand" style={{ display: 'none' }}>أرشيف الحويني</div>
           <div className="global-search">
             <input value={query} onFocus={() => setSearchOpen(true)} onChange={e => { setQuery(e.target.value); setSearchOpen(true); }}
-              aria-label="بحث شامل" />
+              placeholder="بحث" aria-label="بحث شامل" />
           </div>
           <div className="header-actions">
             {installEvent && <button className="icon-btn" title="تثبيت التطبيق" aria-label="تثبيت التطبيق"
