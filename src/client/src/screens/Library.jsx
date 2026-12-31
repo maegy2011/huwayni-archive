@@ -160,6 +160,40 @@ const LIBRARY_CSS = `
 @media(max-height:480px){
   .lib-state{padding:var(--space-5)}
   .lecture-card.lc-card .cover-frame.lc-cover{max-height:var(--space-12)}
+  .lib-head{padding-block-end:var(--space-2)}
+}
+/* ── «مخطوطة السند»: editorial masthead + stat ledger + inset footer well ── */
+@media(max-width:1023.98px){
+  .lib-screen{gap:var(--space-5)}
+  .lib-head{gap:var(--space-3);padding-block-end:var(--space-4);
+    border-block-end:1px solid var(--m-brass-line)}
+  .lib-head h1{font-weight:700;line-height:1.3}
+  .lib-seal.seal{border-radius:var(--radius-control);border-color:var(--m-brass-line);
+    background:var(--m-brass-wash);color:var(--ink-1);padding:var(--space-2) var(--space-3)}
+  .lib-stats{background:var(--paper-0);border-color:var(--sand-line-strong);
+    box-shadow:var(--m-well-shadow)}
+  .lib-stat{border-inline-end-color:var(--m-brass-line)}
+  .lib-filters{background:var(--paper-0);border-color:var(--sand-line-strong);
+    box-shadow:var(--m-well-shadow)}
+  .lib-filters .lib-filter.active{border-color:var(--brass)}
+  .lib-section-title{font-family:var(--font-read);font-weight:700}
+  .lib-section-title::before{width:var(--space-1)}
+  .lecture-card.lc-card{border-block-start-color:var(--m-brass-line);
+    box-shadow:var(--m-folio-shadow)}
+  .lecture-card.lc-card .cover-frame.lc-cover{
+    box-shadow:inset 0 0 0 1px color-mix(in oklch,var(--brass) 34%,transparent),
+      inset 0 -28px 34px -28px oklch(0 0 0 / .55)}
+  .lc-play{border:1px solid color-mix(in oklch,var(--brass) 55%,transparent)}
+  .lecture-card.lc-card .lc-sanad{margin-block-start:var(--space-2);padding:var(--space-2)}
+  .lc-foot{background:var(--paper-0);border:1px solid var(--sand-line-subtle);
+    border-block-start-color:var(--m-brass-line);border-radius:var(--radius-control);
+    box-shadow:var(--m-well-shadow);padding:var(--space-3)}
+  .lc-status-chip{border-color:var(--m-brass-line)}
+  .lib-state,.lib-skeleton{background:var(--paper-0);box-shadow:var(--m-well-shadow)}
+  .lib-state{border-color:var(--m-brass-line)}
+}
+@media(max-width:480px){
+  .lc-foot{padding:var(--space-2)}
 }
 `;
 
@@ -296,7 +330,7 @@ export default function Library({ onOpen, refreshKey, onToast, onDirty }) {
       <header className="lib-head">
         <div className="lib-title-wrap">
           <span className="lib-kicker">مكتبة علم بمنطق السند</span>
-          <h1>المكتبة</h1>
+          <h1 className="m-display">المكتبة</h1>
           <p className="lib-sub">محاضرات وخطب مرتّبة في صفوف واسعة، مع شريط السند وملاحظات موثّقة</p>
         </div>
         <span className="lib-seal seal">✓ تفريغ موثّق دون تعديل المتن</span>

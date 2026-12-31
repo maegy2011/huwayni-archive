@@ -58,7 +58,7 @@ export default function LectureCard({ lecture, onOpen, onDelete }) {
               <span className="lc-notes-count"><span className="lc-note-dot" aria-hidden="true" /><span className="num">{notes.length}</span> ملاحظة على السند</span>
             </div>
           )}
-          <div className="lc-sanad">
+          <div className="lc-sanad m-well">
             <SanadStrip duration={lecture.duration_sec} position={lecture.last_position_sec}
               notes={notes} compact seal />
           </div>

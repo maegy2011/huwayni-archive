@@ -77,7 +77,8 @@ export default function App() {
   const inLecture = route.screen === 'lecture';
 
   if (locked) return (
-    <div className="page" style={{ display: 'grid', placeItems: 'center', alignContent: 'center', minHeight: 'calc(100dvh - env(safe-area-inset-top,0px) - env(safe-area-inset-bottom,0px))', paddingBlockEnd: 'var(--space-4)' }}>
+    <div className="page lock-screen" style={{ display: 'grid', placeItems: 'center', alignContent: 'center', minHeight: 'calc(100dvh - env(safe-area-inset-top,0px) - env(safe-area-inset-bottom,0px))', paddingBlockEnd: 'var(--space-4)' }}>
+      <style>{`@media(max-width:1023.98px){.lock-screen .card{box-shadow:var(--m-folio-shadow)}.lock-screen .brand{font-family:var(--font-read);font-weight:700;line-height:1.45}.lock-screen .btn.primary{box-shadow:inset 0 1px 0 color-mix(in oklch,var(--brass) 26%,transparent)}}`}</style>
       <form className="card" style={{ width: '100%', maxWidth: 380 }} onSubmit={async e => {
         e.preventDefault();
         try {

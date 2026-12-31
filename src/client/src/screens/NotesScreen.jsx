@@ -75,6 +75,20 @@ const NOTES_CSS = `
   .ns-state{padding:var(--space-5)}
   .ns-deck{gap:var(--space-3);padding:var(--space-3)}
 }
+/* ── Note folios & review deck: brass time seals, ruled tabs, inset controls ── */
+@media(max-width:1023.98px){
+  .ns-head{border-block-end:1px solid var(--m-brass-line)}
+  .ns-head h1{font-weight:700;line-height:1.3}
+  .ns-sort .chip{background:var(--paper-0);box-shadow:var(--m-well-shadow)}
+  .ns-tabs{background:var(--paper-0);box-shadow:var(--m-well-shadow);
+    border-block-start-color:var(--m-brass-line)}
+  .ns-tab.active{box-shadow:inset 0 -2px 0 var(--brass)}
+  .ns-deck{background:var(--paper-0);border-color:var(--m-brass-line);box-shadow:var(--m-well-shadow)}
+  .ns-deck-title{font-family:var(--font-read);font-weight:700}
+  .ns-queue-item{box-shadow:var(--m-folio-shadow)}
+  .ns-state{background:var(--paper-0);border-color:var(--m-brass-line);box-shadow:var(--m-well-shadow)}
+  .ns-state-icon{border-color:var(--m-brass-line);background:var(--m-brass-wash)}
+}
 `;
 
 export default function NotesScreen({ onOpen, onToast, onDirty }) {
@@ -257,7 +271,7 @@ export default function NotesScreen({ onOpen, onToast, onDirty }) {
       <header className="ns-head">
         <div className="ns-title-wrap">
           <span className="ns-kicker">مكتبة علم بمنطق السند</span>
-          <h1>الملاحظات</h1>
+          <h1 className="m-display">الملاحظات</h1>
           <span className="ns-sub small">ملاحظات مرتبطة بمواضيع المحاضرات وجلسة مراجعة متسلسلة</span>
         </div>
         <div className="ns-sort">
@@ -298,7 +312,7 @@ export default function NotesScreen({ onOpen, onToast, onDirty }) {
       </section>}
 
       {!loading && !error && tab === 'all' && <section className="ns-section" aria-label="كل الملاحظات">
-        <div className="ns-section-head">
+        <div className="ns-section-head m-section-head">
           <span>الملاحظات <span className="num">{sorted.length}</span></span>
           <span className="small">اختر «+ جلسة المراجعة» لبناء جلسة متسلسلة</span>
         </div>

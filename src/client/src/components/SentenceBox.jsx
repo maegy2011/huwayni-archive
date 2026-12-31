@@ -108,6 +108,14 @@ const SENTENCE_CSS = `
 @media(prefers-reduced-motion:reduce){
   .lec-sentence-sheet{transition:none !important}
 }
+/* Roll mechanics untouched: surface treatment only (no height or transform changes). */
+@media(max-width:1023.98px){
+  .lec-sentence{border-block-color:var(--m-brass-line);border-inline-end-color:var(--m-brass-line);
+    box-shadow:var(--m-folio-shadow)}
+  .lec-roll{box-shadow:var(--m-well-shadow)}
+  .lec-roll-margin{border-inline-end-color:var(--m-brass-line)}
+  .lec-sentence-nav .icon-btn{border-color:var(--m-brass-line)}
+}
 `;
 
 const useReducedMotion = () => {

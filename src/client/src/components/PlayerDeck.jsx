@@ -91,6 +91,20 @@ const PLAYER_CSS = `
   .lec-timeline,.lec-controls{gap:var(--space-2)}
   .lec-timeline{padding:var(--space-2) var(--space-3)}
 }
+/* ── Listening folio: recessed media stage + sanad well + brass-rimmed controls ── */
+@media(max-width:1023.98px){
+  .lec-player{border-block-start-color:var(--m-brass-line);box-shadow:var(--m-folio-shadow)}
+  .lec-media{background:var(--paper-0);border-color:var(--sand-line-strong);
+    box-shadow:var(--m-well-shadow)}
+  .lec-audio-deck{background:linear-gradient(135deg,
+    color-mix(in oklch,var(--olive) 20%,var(--paper-0)),var(--paper-0) 78%)}
+  .lec-audio-icon{border-color:var(--m-brass-line)}
+  .lec-badge{border-color:var(--m-brass-line)}
+  .lec-timeline{border-color:var(--sand-line-strong);border-block-start-color:var(--m-brass-line)}
+  .lec-play-btn{box-shadow:inset 0 1px 0 color-mix(in oklch,var(--brass) 30%,transparent)}
+  .lec-control-row .chip,.lec-control-row select,.lec-control-row input{
+    background:var(--paper-0);box-shadow:var(--m-well-shadow)}
+}
 `;
 
 export default function PlayerDeck({ lecture, notes = [], onTime, onNoteCreated, onToast,
@@ -258,7 +272,7 @@ export default function PlayerDeck({ lecture, notes = [], onTime, onNoteCreated,
         onNoteAtSentence={onNoteAtSentence || onNoteCreated} playing={playing}
         onSeek={onSentenceSeek} onOpenReader={onOpenReader} />
 
-      <div className="lec-timeline">
+      <div className="lec-timeline m-well">
         <SanadStrip duration={duration} position={pos} notes={notes} activeNote={activeNote}
           onSeek={seek} onNoteClick={n => startNote(n)} />
       </div>

@@ -53,6 +53,28 @@ const INGEST_CSS = `
   .ing-row{gap:var(--space-2);padding:var(--space-2) var(--space-3)}
   .ing-row-actions{padding-block-start:var(--space-2)}
 }
+/* ── Upload folio + capacity ledger + queue rows ── */
+@media(max-width:1023.98px){
+  .ing-screen{--ing-h1-size:var(--text-2xl);--ing-h1-weight:700;gap:var(--space-4)}
+  .ing-h1{line-height:1.3;padding-block-end:var(--space-2);
+    border-block-end:1px solid var(--m-brass-line)}
+  .ing-filters{background:var(--paper-0);border-color:var(--sand-line-strong);
+    box-shadow:var(--m-well-shadow)}
+  .ing-chips .chip.active{border-color:var(--brass)}
+  .ing-row{background:var(--paper-1);border-block-start-color:var(--m-brass-line);
+    box-shadow:var(--m-folio-shadow)}
+  .ing-bar{background:var(--paper-0);border:1px solid var(--sand-line-subtle);
+    box-shadow:var(--m-well-shadow)}
+  .ing-bar-fill{background:linear-gradient(90deg,var(--olive),
+    color-mix(in oklch,var(--brass) 45%,var(--olive)))}
+  .ing-chip{border-color:var(--m-brass-line);background:var(--paper-0)}
+  .ing-row-actions{border-block-start-color:var(--m-brass-line)}
+  .ing-search input,.ing-kind select,.ing-sort select{background:var(--paper-0);
+    box-shadow:var(--m-well-shadow)}
+}
+@media(max-width:480px){
+  .ing-screen{--ing-h1-size:var(--text-xl)}
+}
 `;
 
 function StatusIcon({ status }) {
@@ -188,9 +210,10 @@ export default function Ingest({ onOpen, onToast, onDirty }) {
   const visibleJobs = filterJobs(jobs, { status: statusFilter, kind: kindFilter, q: search, sort });
 
   return (
-    <div className="page" style={{ maxWidth: 820 }}>
+    <div className="page ing-screen" style={{ maxWidth: 820 }}>
       <style>{INGEST_CSS}</style>
-      <h1 style={{ fontSize: 'var(--text-xl)', fontWeight: 600, marginBlockEnd: 16 }}>الرفع وطابور التفريغ</h1>
+      <h1 className="ing-h1 m-display" style={{ fontSize: 'var(--ing-h1-size,var(--text-xl))',
+        fontWeight: 'var(--ing-h1-weight,600)', marginBlockEnd: 16 }}>الرفع وطابور التفريغ</h1>
       <div className="card" style={{ marginBlockEnd: 20 }}>
         <input ref={inputRef} type="file" accept="audio/*,video/*" multiple hidden onChange={e => addFiles(e.target.files)} />
         <button className="btn primary" style={{ width: '100%' }} onClick={() => inputRef.current?.click()}>
@@ -237,7 +260,7 @@ export default function Ingest({ onOpen, onToast, onDirty }) {
         </div>}
       </div>
 
-      <div className="row wrap between" style={{ marginBlockEnd: 10 }}>
+      <div className="row wrap between m-section-head" style={{ marginBlockEnd: 10 }}>
         <h2 style={{ fontSize: 'var(--text-lg)', fontWeight: 600, margin: 0 }}>
           كل العمليات <span className="small muted">· {toHindiDigits(visibleJobs.length)} من {toHindiDigits(jobs.length)}</span>
         </h2>

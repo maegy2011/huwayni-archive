@@ -160,6 +160,32 @@ const LECTURE_CSS = `
   .lec-screen{gap:var(--space-2)}
   .lec-hero{padding:var(--space-2)}
   .lec-state{padding:var(--space-5)}
+  .lec-topbar{padding-block:var(--space-1)}
+}
+/* ── «مخطوطة السند»: ruled action bar, listening folio, manuscript panels ── */
+@media(max-width:1023.98px){
+  .lec-screen{gap:var(--space-4)}
+  .lec-topbar{padding:var(--space-2)}
+  .lec-topbar .btn{background:var(--paper-0);border-color:var(--sand-line-strong)}
+  .lec-job-banner{background:var(--paper-0);border-color:var(--m-brass-line);
+    box-shadow:var(--m-well-shadow)}
+  .lec-hero{border-block-start-color:var(--m-brass-line);box-shadow:var(--m-folio-shadow)}
+  .lec-title{font-weight:700;line-height:1.3}
+  .lec-seal.seal{border-color:var(--m-brass-line);background:var(--m-brass-wash)}
+  .lec-hero-cover.cover-frame{box-shadow:inset 0 0 0 1px color-mix(in oklch,var(--brass) 34%,transparent)}
+  .lec-tabs.tabs{background:var(--paper-0);box-shadow:var(--m-well-shadow);
+    border-block-start-color:var(--m-brass-line)}
+  .lec-tab.active{box-shadow:inset 0 -2px 0 var(--brass)}
+  .lec-mode-bar{background:var(--paper-0);box-shadow:var(--m-well-shadow)}
+  .lec-reader-shell .card.reader,.lec-editor-panel .card.reader{
+    border-block-start-color:var(--m-brass-line);box-shadow:var(--m-folio-shadow)}
+  .lec-notes-toggle.accordion-head{box-shadow:var(--m-folio-shadow)}
+  .lec-review-grid .btn{background:var(--paper-0);box-shadow:var(--m-well-shadow)}
+  .lec-state{background:var(--paper-0);border-color:var(--m-brass-line);box-shadow:var(--m-well-shadow)}
+  .lec-state-icon{border-color:var(--m-brass-line);background:var(--m-brass-wash)}
+}
+@media(max-width:480px){
+  .lec-topbar{padding:var(--space-1)}
 }
 `;
 
@@ -247,7 +273,7 @@ export default function Lecture({ id, initialSec, onBack, onToast, onDirty }) {
     <div className="page lec-screen">
       <style>{LECTURE_CSS}</style>
 
-      <nav className="lec-topbar" aria-label="إجراءات المادة">
+      <nav className="lec-topbar m-folio" aria-label="إجراءات المادة">
         <button className="btn" onClick={onBack}><ArrowRight size={16} aria-hidden="true" /> المكتبة</button>
         <div className="lec-top-actions">
           <button className="btn" onClick={() => setSheet('diff')}><GitCompare size={16} aria-hidden="true" /> النسخ</button>
@@ -264,7 +290,7 @@ export default function Lecture({ id, initialSec, onBack, onToast, onDirty }) {
         </div>
         <div className="lec-hero-body">
           <span className="lec-kicker">مكتبة علم بمنطق السند</span>
-          <h1 className="lec-title">{data.title}</h1>
+          <h1 className="lec-title m-display">{data.title}</h1>
           <button className="btn lec-cover-btn" onClick={() => setCoverSheet(true)}><ImageIcon size={16} aria-hidden="true" /> صورة المادة / صورة الشيخ</button>
           {data.description && <p className="lec-sub">{data.description}</p>}
           <div className="meta-line lec-meta">

@@ -160,6 +160,24 @@ const SETTINGS_CSS = `
   .stg-card{gap:var(--space-3)}
   .stg-model-list{max-height:min(var(--stg-list-max),30dvh)}
   .stg-state{padding:var(--space-5)}
+  .stg-head{padding-block-end:var(--space-2)}
+}
+/* ── Settings folios: brass-ringed medallions + recessed control wells ── */
+@media(max-width:1023.98px){
+  .stg-head{border-block-end:1px solid var(--m-brass-line);padding-block-end:var(--space-4)}
+  .stg-head h1{font-weight:700;line-height:1.3}
+  .stg-card{border-block-start-color:var(--m-brass-line);box-shadow:var(--m-folio-shadow)}
+  .stg-card-title{font-family:var(--font-read);font-weight:700}
+  .stg-card-icon{border-color:var(--m-brass-line);box-shadow:var(--m-folio-shadow)}
+  .stg-block{box-shadow:var(--m-well-shadow);border-color:var(--sand-line-strong)}
+  .stg-note{box-shadow:var(--m-well-shadow)}
+  .stg-choice-row .chip.active,.stg-preset.active{border-color:var(--brass)}
+  .stg-color-input,.stg-model-trigger,.stg-model-list,.stg-tile{
+    box-shadow:var(--m-well-shadow)}
+  .stg-tile{border-color:var(--sand-line-strong)}
+  .stg-status-pill.on{border-color:var(--m-brass-line)}
+  .stg-state{background:var(--paper-0);border-color:var(--m-brass-line);box-shadow:var(--m-well-shadow)}
+  .stg-state-icon{border-color:var(--m-brass-line);background:var(--m-brass-wash)}
 }
 `;
 
@@ -309,7 +327,7 @@ export default function SettingsScreen({ theme, setTheme, onToast, onDirty }) {
       <header className="stg-head">
         <div className="stg-title-wrap">
           <span className="stg-kicker">مكتبة علم بمنطق السند</span>
-          <h1>الإعدادات</h1>
+          <h1 className="m-display">الإعدادات</h1>
           <p className="stg-sub">مفتاح النموذج، المظهر، نسخ الأرشيف، صور الشيوخ، والقفل المحلي</p>
         </div>
       </header>

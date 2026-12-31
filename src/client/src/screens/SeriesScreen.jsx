@@ -113,6 +113,27 @@ const SERIES_CSS = `
   .sr-card{gap:var(--space-3)}
   .sr-state{padding:var(--space-5)}
 }
+/* ── Volume folios: brass spine, recessed order ledger, brass step tokens ── */
+@media(max-width:1023.98px){
+  .sr-head{border-block-end:1px solid var(--m-brass-line);padding-block-end:var(--space-4)}
+  .sr-head h1{font-weight:700;line-height:1.3}
+  .sr-card{border-inline-start:3px solid var(--brass);
+    border-block-start-color:var(--m-brass-line);box-shadow:var(--m-folio-shadow)}
+  .sr-card-title{font-family:var(--font-read);font-weight:700}
+  .sr-count-pill{border-color:var(--m-brass-line);background:var(--m-brass-wash)}
+  .sr-search input{background:var(--paper-0);box-shadow:var(--m-well-shadow)}
+  .sr-items{background:var(--paper-0);border:1px solid var(--sand-line-subtle);
+    border-radius:var(--radius-control);box-shadow:var(--m-well-shadow);padding:var(--space-2)}
+  .sr-item{background:var(--paper-1);border-color:var(--sand-line)}
+  .sr-step{border-color:var(--m-brass-line)}
+  .sr-add{box-shadow:var(--m-well-shadow)}
+  .sr-editor{background:var(--paper-0);box-shadow:var(--m-well-shadow)}
+  .sr-state{background:var(--paper-0);border-color:var(--m-brass-line);box-shadow:var(--m-well-shadow)}
+}
+@media(max-width:480px){
+  .sr-card{border-inline-start-width:var(--space-1)}
+  .sr-items{padding:var(--space-1)}
+}
 `;
 
 /** Match server-side normalizeArabic (src/server/crypto.js) for consistent search. */
@@ -217,7 +238,7 @@ export default function SeriesScreen({ onOpen, onToast, onDirty }) {
       <header className="sr-head">
         <div className="sr-title-wrap">
           <span className="sr-kicker">مكتبة علم بمنطق السند</span>
-          <h1>السلاسل</h1>
+          <h1 className="m-display">السلاسل</h1>
           <p className="sr-sub">نظّم المحاضرات في سلاسل مرتّبة، وابحث داخل مواد كل سلسلة أو أعد ترتيبها</p>
         </div>
         <button className="btn primary sr-new" onClick={() => { setEdit({}); setTitle(''); setDesc(''); }}>

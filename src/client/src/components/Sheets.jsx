@@ -22,6 +22,16 @@ const SHEETS_CSS = `
   .cv-preview{width:100%;max-width:180px}
   .cv-file{flex:1 1 100%;font-size:var(--text-sm)}
 }
+/* ── Shared sheet grammar: recessed rows, brass hairlines, framed previews ── */
+@media(max-width:1023.98px){
+  .sy-row{background:var(--paper-0);box-shadow:var(--m-well-shadow);
+    border-block-start-color:var(--m-brass-line)}
+  .sy-time,.sy-text{background:var(--paper-1);box-shadow:none}
+  .srch-result{background:var(--paper-0);border-block-start-color:var(--m-brass-line);
+    box-shadow:var(--m-well-shadow)}
+  .cv-preview{box-shadow:inset 0 0 0 1px color-mix(in oklch,var(--brass) 34%,transparent)}
+  .cv-file{box-shadow:var(--m-well-shadow)}
+}
 `;
 
 const Backdrop = ({ children, onClose }) => (
@@ -416,6 +426,13 @@ const SERIES_PICKER_CSS = `
 .sp-empty{display:flex;flex-direction:column;align-items:center;gap:var(--space-2);
   padding:var(--space-8) var(--space-4);text-align:center;border:1px dashed var(--sand-line-strong);
   border-radius:var(--radius-control);background:var(--paper-0);color:var(--ink-2);font-size:var(--text-sm)}
+@media(max-width:1023.98px){
+  .sp-list{background:var(--paper-0);border-radius:var(--radius-control);
+    box-shadow:var(--m-well-shadow);padding:var(--space-2)}
+  .sp-row{background:var(--paper-1);border-block-start-color:var(--m-brass-line)}
+  .sp-selected{border-color:var(--brass)}
+  .sp-empty{background:var(--paper-1);border-color:var(--m-brass-line)}
+}
 `;
 
 export function SeriesPickerSheet({ series, lectures, onClose, onSaved, onToast }) {
