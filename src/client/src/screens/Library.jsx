@@ -119,6 +119,15 @@ const LIBRARY_CSS = `
   min-height:var(--space-6);padding-inline:var(--space-2);border-radius:var(--radius-pill);
   border:1px solid color-mix(in oklch,var(--olive) 32%,transparent);
   background:color-mix(in oklch,var(--olive) 10%,transparent);color:var(--olive);font-size:var(--text-sm);white-space:nowrap}
+.lc-transcript{display:flex;flex-direction:column;gap:var(--space-1);padding-block-start:var(--space-2);
+  border-block-start:1px solid var(--sand-line-subtle);width:100%}
+.lc-status-chip{display:inline-flex;align-items:center;gap:var(--space-1);min-height:var(--space-6);
+  padding-inline:var(--space-2);border-radius:var(--radius-pill);border:1px solid var(--sand-line-subtle);
+  background:var(--paper-0);font-size:var(--text-sm);color:var(--ink-2);white-space:nowrap}
+.lc-status-chip.active{color:var(--olive);border-color:color-mix(in oklch,var(--olive) 38%,transparent)}
+.lc-status-chip.error{color:var(--destructive);border-color:color-mix(in oklch,var(--destructive) 38%,transparent)}
+.lc-bar{height:var(--space-1);border-radius:var(--radius-pill);background:var(--paper-2);overflow:hidden}
+.lc-bar-fill{height:100%;background:var(--olive);border-radius:var(--radius-pill)}
 @media(max-width:640px){
   .lib-stats{grid-template-columns:repeat(2,minmax(0,1fr))}
   .lib-stat:nth-child(even){border-inline-end:0}
@@ -174,6 +183,15 @@ export default function Library({ onOpen, refreshKey, onToast, onDirty }) {
   }, [onToast]);
 
   useEffect(() => { load(); }, [load, refreshKey]);
+  /* Live status on cards while any lecture is queued or transcribing. */
+  const hasActive = lectures.some(l => l.transcript_status === 'queued' || l.transcript_status === 'transcribing');
+  useEffect(() => {
+    if (!hasActive) return;
+    const t = setInterval(async () => {
+      try { setLectures(await get('/api/lectures')); } catch {}
+    }, 3000);
+    return () => clearInterval(t);
+  }, [hasActive]);
   useEffect(() => {
     if (filter !== 'all' && filter !== 'continue' && filter !== 'audio' && filter !== 'series:none'
         && !series.some(s => `series:${s.id}` === filter)) setFilter('all');

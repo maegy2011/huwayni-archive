@@ -64,9 +64,27 @@ async function drain() {
   finally { busy = false; drain(); }
 }
 
+/** Latest job + derived transcript state so cards and the lecture screen can show live progress. */
+function lectureProgress(lectureId, segmentCount) {
+  const job = db.prepare(`SELECT id, kind, status, progress, message, error, created_at, updated_at
+    FROM jobs WHERE lecture_id=? ORDER BY created_at DESC LIMIT 1`).get(lectureId) || null;
+  let transcript_status = 'no_text';
+  if (job?.status === 'queued') transcript_status = 'queued';
+  else if (job?.status === 'running') transcript_status = 'transcribing';
+  else if (job?.status === 'error') transcript_status = 'error';
+  else if (segmentCount > 0) transcript_status = 'ready';
+  return { job, transcript_status };
+}
+
 function serializeLecture(lec, { full = false } = {}) {
   if (!lec) return null;
+  const segmentCount = db.prepare('SELECT COUNT(*) AS c FROM sync_segments WHERE lecture_id=?').get(lec.id).c;
+  const progress = lectureProgress(lec.id, segmentCount);
   const out = {
+    ...lec,
+    segment_count: segmentCount,
+    job: progress.job,
+    transcript_status: progress.transcript_status,
     ...lec,
     tags: JSON.parse(lec.tags_json || '[]'),
     playback_prefs: JSON.parse(lec.playback_prefs_json || '{}'),
@@ -668,9 +686,11 @@ app.get('/api/search/windows', (req, res) => {
 });
 
 /* ---------- jobs & archive portability ---------- */
-app.get('/api/jobs', (_req, res) => res.json(db.prepare('SELECT * FROM jobs ORDER BY created_at DESC LIMIT 50').all()));
+app.get('/api/jobs', (_req, res) => res.json(db.prepare(`SELECT j.*, l.title AS lecture_title
+  FROM jobs j LEFT JOIN lectures l ON l.id=j.lecture_id
+  ORDER BY j.created_at DESC LIMIT 50`).all()));
 app.get('/api/jobs/:id', (req, res) => {
-  const job = db.prepare('SELECT * FROM jobs WHERE id=?').get(req.params.id);
+  const job = db.prepare(`SELECT j.*, l.title AS lecture_title FROM jobs j LEFT JOIN lectures l ON l.id=j.lecture_id WHERE j.id=?`).get(req.params.id);
   if (!job) return res.status(404).json({ error: 'job not found' });
   let result_json = null;
   try { result_json = job.result_json ? JSON.parse(job.result_json) : null; } catch {}

@@ -9,6 +9,8 @@ import NoteEditorSheet from '../components/NoteEditorSheet';
 import ConfirmDialog from '../components/ConfirmDialog';
 import CoverImage from '../components/CoverImage';
 import { DiffSheet, SyncReviewSheet, RetranscribeSheet, ExportSheet, CoverSheet } from '../components/Sheets';
+import { TRANSCRIPT_LABELS, formatJobMessage } from '../jobStatus';
+import { toHindiDigits } from '../utils';
 
 /** Scoped layout rules: tokens only, no theme.css edits. Unlayered so they extend @layer components. */
 const LECTURE_CSS = `
@@ -40,6 +42,12 @@ const LECTURE_CSS = `
   border:1px solid color-mix(in oklch,var(--seal) 35%,transparent);border-radius:var(--radius-pill);
   background:color-mix(in oklch,var(--seal) 10%,transparent);color:var(--seal);
   font-size:var(--text-sm);font-weight:500;max-width:100%;overflow-wrap:anywhere}
+.lec-job-banner{display:flex;flex-direction:column;gap:var(--space-2);width:100%;max-width:var(--lec-max);
+  margin-inline:auto;padding:var(--space-3) var(--space-4);background:var(--paper-1);
+  border:1px solid color-mix(in oklch,var(--olive) 35%,var(--sand-line));border-radius:var(--radius-card)}
+.lec-job-banner.error{border-color:color-mix(in oklch,var(--destructive) 38%,var(--sand-line))}
+.lec-job-bar{height:var(--space-1);border-radius:var(--radius-pill);background:var(--paper-2);overflow:hidden}
+.lec-job-bar-fill{height:100%;background:var(--olive);border-radius:var(--radius-pill)}
 .lec-tags.tags-strip{width:100%;padding-block-end:var(--space-1)}
 .lec-tags.tags-strip .chip{min-height:var(--space-6);padding-inline:var(--space-2);font-size:var(--text-sm);
   color:var(--ink-2);border-color:var(--sand-line-subtle);background:var(--paper-0)}
@@ -232,13 +240,38 @@ export default function Lecture({ id, initialSec, onBack, onToast, onDirty }) {
             {data.category && <span className="lec-meta-item">{data.category}</span>}
             {data.cover_sheikh && <span className="lec-meta-item">صورة الشيخ: {data.cover_sheikh}</span>}
             <span className="seal lec-seal"><Check size={14} aria-hidden="true" /> تطابق الكلمات</span>
-            {data.jobs?.[0] && <span className="lec-meta-item small">المعالجة: {data.jobs[0].status} {data.jobs[0].message}</span>}
+
           </div>
           {(data.tags || []).length > 0 && <div className="tags-strip lec-tags">
             {(data.tags || []).map(t => <span key={t} className="chip">#{t}</span>)}
           </div>}
         </div>
       </header>
+
+      {data.transcript_status && data.transcript_status !== 'ready' && <section
+        className={`lec-job-banner ${data.transcript_status === 'error' ? 'error' : ''}`}
+        role="status" aria-live="polite">
+        <div className="row wrap between" style={{ gap: 'var(--space-2)' }}>
+          <strong>{TRANSCRIPT_LABELS[data.transcript_status] || data.transcript_status}</strong>
+          {(data.transcript_status === 'queued' || data.transcript_status === 'transcribing') && data.job
+            && <span className="num small">{toHindiDigits(Math.round((data.job.progress || 0) * 100))}٪</span>}
+        </div>
+        {(data.transcript_status === 'queued' || data.transcript_status === 'transcribing') && data.job && <>
+          <div className="lec-job-bar"><div className="lec-job-bar-fill"
+            style={{ width: `${Math.round((data.job.progress || 0) * 100)}%` }} /></div>
+          <span className="small muted">{formatJobMessage(data.job)}</span>
+        </>}
+        {data.transcript_status === 'error' && <div className="row wrap between" style={{ gap: 'var(--space-2)' }}>
+          <span className="small" style={{ color: 'var(--destructive)' }}>{formatJobMessage(data.job)}</span>
+          {data.has_audio && <button className="btn sm" onClick={async () => {
+            try {
+              await post(`/api/lectures/${id}/retranscribe`, { start_sec: 0, end_sec: null });
+              onToast?.('أُعيدت المادة إلى طابور التفريغ'); load(); onDirty?.();
+            } catch (e) { onToast?.(e.message); }
+          }}><RefreshCw size={13} aria-hidden="true" /> إعادة التفريغ</button>}
+        </div>}
+        {data.transcript_status === 'no_text' && <span className="small muted">لا يوجد نص متزامن لهذه المادة بعد.</span>}
+      </section>}
 
       <div className="lec-player-slot">
         <PlayerDeck lecture={data} notes={notes} onTime={setSec}

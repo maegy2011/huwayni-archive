@@ -2,13 +2,17 @@ import React from 'react';
 import { Play, FileAudio, FileText, Video, Trash2 } from 'lucide-react';
 import SanadStrip from './SanadStrip';
 import CoverImage from './CoverImage';
-import { hms } from '../utils';
+import { hms, toHindiDigits } from '../utils';
+import { TRANSCRIPT_LABELS, formatJobMessage } from '../jobStatus';
 
 /** Card styling lives in Library.jsx's single scoped <style> block (this card is Library-only). */
 export default function LectureCard({ lecture, onOpen, onDelete }) {
   const state = lecture.media_state;
   const StateIcon = state === 'full' ? Video : state === 'audio_only' ? FileAudio : FileText;
   const notes = (lecture.notes_preview || []).filter(n => n && n.id != null);
+  const ts = lecture.transcript_status;
+  const isActive = ts === 'queued' || ts === 'transcribing';
+  const pct = lecture.job ? Math.round((lecture.job.progress || 0) * 100) : 0;
   return (
     <article className="card lecture-card lc-card" onClick={() => onOpen?.(lecture.id)} tabIndex={0} role="button"
       aria-label={`فتح ${lecture.title}`}
@@ -39,6 +43,16 @@ export default function LectureCard({ lecture, onOpen, onDelete }) {
           {lecture.description && <p className="desc lc-desc">{lecture.description}</p>}
         </div>
         <div className="lc-foot">
+          {ts && ts !== 'ready' && <div className="lc-transcript">
+            <div className="row wrap between" style={{ gap: 'var(--space-2)' }}>
+              <span className={`lc-status-chip ${isActive ? 'active' : ts === 'error' ? 'error' : ''}`}>
+                {TRANSCRIPT_LABELS[ts] || ts}
+              </span>
+              {isActive && <span className="num small">{toHindiDigits(pct)}٪</span>}
+            </div>
+            {isActive && <div className="lc-bar"><div className="lc-bar-fill" style={{ width: `${pct}%` }} /></div>}
+            {lecture.job && <span className="small muted">{formatJobMessage(lecture.job)}</span>}
+          </div>}
           {notes.length > 0 && (
             <div>
               <span className="lc-notes-count"><span className="lc-note-dot" aria-hidden="true" /><span className="num">{notes.length}</span> ملاحظة على السند</span>
