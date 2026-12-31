@@ -141,4 +141,90 @@ async function transcribe(input, opts = {}) {
   return { version: e.tinyasr_version(), lang, segments };
 }
 
-module.exports = { loadModel, transcribe, WASM_PATH, ASR_PATH, VAD_PATH, PARA_PATH };
+/* ---------------------------------------------------------------------------
+ * TinyASR's `tinyasr_file_next()` emits word/piece-level timed units, not
+ * sentences. Reassemble them into sentence-aligned sync_segments without ever
+ * changing the word sequence (C1/C2 invariants: verbatim, order-preserving).
+ * ------------------------------------------------------------------------- */
+const REASSEMBLE_DEFAULTS = { gapMs: 1500, maxMs: 15000, maxWords: 30 };
+const SENTENCE_END = /[.؟!]$/;
+const PUNCT_PREFIX = /[،.؟!؛:]/;
+
+function cleanPieceText(text) {
+  return String(text || '').replace(/\s+/g, ' ').trim();
+}
+function groupWordCount(group) {
+  let n = 0;
+  for (const p of group) n += cleanPieceText(p.text).split(/\s+/).filter(Boolean).length;
+  return n;
+}
+function groupEndMs(group) {
+  return group.reduce((max, p) => Math.max(max, p.end_ms), group[0].start_ms);
+}
+
+/**
+ * Group timed word/piece objects into sentence spans (no text rewriting).
+ * Splits before adding the next piece when the previous piece ends with [.؟!],
+ * the gap to the next piece is >= gapMs, the current span is >= maxMs, the
+ * current word count is >= maxWords, or adding the next piece would exceed maxWords.
+ * @param {Array<{start:number,end:number,text:string}>} pieces (seconds)
+ * @param {{gapMs?:number,maxMs?:number,maxWords?:number}} opts
+ * @returns {Array<Array<{start_ms:number,end_ms:number,text:string}>>}
+ */
+function groupPieces(pieces, opts = {}) {
+  const { gapMs, maxMs, maxWords } = { ...REASSEMBLE_DEFAULTS, ...opts };
+  const groups = [];
+  let cur = [];
+  for (const raw of pieces || []) {
+    const text = cleanPieceText(raw.text);
+    if (!text) continue;
+    /* Accept seconds ({start,end}) or already-converted ms ({start_ms,end_ms}) for batch carry-over. */
+    const startSec = raw.start_ms !== undefined ? (Number(raw.start_ms) || 0) / 1000 : (Number(raw.start) || 0);
+    const endSec = raw.end_ms !== undefined ? (Number(raw.end_ms) || 0) / 1000 : (Number(raw.end) || 0);
+    const piece = {
+      start_ms: Math.max(0, Math.round(startSec * 1000)),
+      end_ms: Math.max(0, Math.round(endSec * 1000)),
+      text,
+    };
+    if (cur.length) {
+      const prev = cur[cur.length - 1];
+      const curEnd = groupEndMs(cur);
+      const curWords = groupWordCount(cur);
+      const nextWords = cleanPieceText(piece.text).split(/\s+/).filter(Boolean).length;
+      const split = SENTENCE_END.test(prev.text)
+        || (piece.start_ms - curEnd) >= gapMs
+        || (curEnd - cur[0].start_ms) >= maxMs
+        || curWords >= maxWords
+        || curWords + nextWords > maxWords;
+      if (split) { groups.push(cur); cur = []; }
+    }
+    cur.push(piece);
+  }
+  if (cur.length) groups.push(cur);
+  return groups;
+}
+
+/** Join a piece group into one sentence: single spaces, no space before punctuation. */
+function formatGroup(group) {
+  const text = group.map(p => cleanPieceText(p.text)).filter(Boolean).join(' ')
+    .replace(new RegExp(`\\s+(${PUNCT_PREFIX.source})`, 'g'), '$1')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return { start_ms: group[0].start_ms, end_ms: groupEndMs(group), text };
+}
+
+/**
+ * Reassemble piece-level ASR output into sentence-level segments (ms).
+ * Pure, deterministic; never reorders, adds, or drops words.
+ * @param {Array<{start:number,end:number,text:string}>} pieces (seconds)
+ * @param {{gapMs?:number,maxMs?:number,maxWords?:number}} opts
+ * @returns {Array<{start_ms:number,end_ms:number,text:string}>}
+ */
+function reassemblePieces(pieces, opts = {}) {
+  return groupPieces(pieces, opts).map(formatGroup).filter(s => s.text);
+}
+
+module.exports = {
+  loadModel, transcribe, reassemblePieces, groupPieces, formatGroup, REASSEMBLE_DEFAULTS,
+  WASM_PATH, ASR_PATH, VAD_PATH, PARA_PATH,
+};

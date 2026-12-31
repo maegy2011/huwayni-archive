@@ -132,6 +132,7 @@ CREATE VIRTUAL TABLE IF NOT EXISTS fts_segments USING fts5(
 /* Idempotent migrations for archives created before cover support. */
 try { db.exec("ALTER TABLE lectures ADD COLUMN cover_path TEXT"); } catch {}
 try { db.exec("ALTER TABLE lectures ADD COLUMN cover_sheikh TEXT NOT NULL DEFAULT ''"); } catch {}
+try { db.exec('ALTER TABLE jobs ADD COLUMN result_json TEXT'); } catch {}
 
 
 const now = () => new Date().toISOString();

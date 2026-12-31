@@ -475,11 +475,18 @@ app.get('/api/lectures/:id/sync/:format', (req, res) => {
     res.send(body);
   } catch (e) { res.status(400).json({ error: e.message }); }
 });
-app.post('/api/lectures/:id/retranscribe', async (req, res) => {
+app.post('/api/lectures/:id/retranscribe', (req, res) => {
   try {
-    const segments = await enqueue(() => pipeline.retranscribeRange(
-      req.params.id, Number(req.body?.start_sec), Number(req.body?.end_sec)));
-    res.json({ segments });
+    const lec = getLecture(req.params.id);
+    if (!lec) return res.status(404).json({ error: 'not found' });
+    const rawEnd = req.body?.end_sec;
+    const endSec = rawEnd === undefined || rawEnd === null || rawEnd === '' ? null : Number(rawEnd);
+    const startSec = Number(req.body?.start_sec);
+    const jobId = pipeline.makeJob(lec.id, 'retranscribe');
+    /* Batched work runs on the single-worker queue; client polls GET /api/jobs/:id. */
+    enqueue(() => pipeline.retranscribeBatches(lec.id, startSec, endSec, jobId))
+      .catch(err => console.error('retranscribe error', jobId, err.message));
+    res.status(202).json({ jobId });
   } catch (e) { res.status(400).json({ error: e.message }); }
 });
 app.post('/api/lectures/:id/ai/format', async (req, res) => {
@@ -662,6 +669,13 @@ app.get('/api/search/windows', (req, res) => {
 
 /* ---------- jobs & archive portability ---------- */
 app.get('/api/jobs', (_req, res) => res.json(db.prepare('SELECT * FROM jobs ORDER BY created_at DESC LIMIT 50').all()));
+app.get('/api/jobs/:id', (req, res) => {
+  const job = db.prepare('SELECT * FROM jobs WHERE id=?').get(req.params.id);
+  if (!job) return res.status(404).json({ error: 'job not found' });
+  let result_json = null;
+  try { result_json = job.result_json ? JSON.parse(job.result_json) : null; } catch {}
+  res.json({ ...job, result_json });
+});
 app.get('/api/archive/export', async (_req, res) => {
   try {
     const out = path.join(exporters.BACKUPS_DIR, `huwayni-archive-${new Date().toISOString().slice(0, 10)}.zip`);
@@ -693,7 +707,26 @@ app.use((err, _req, res, _next) => {
   res.status(500).json({ error: err.message || 'internal error' });
 });
 
-/* Ensure FTS5 segment/note indices match the DB on every boot (crash/import safety). */
-try { rebuildSearchIndex(); } catch (e) { console.error('search index rebuild failed:', e.message); }
+/* Boot recovery (async, non-blocking): clear stale jobs, repair media metadata, rebuild FTS5. */
+(async () => {
+  const ts = now();
+  db.prepare("UPDATE jobs SET status='error', message='interrupted by restart', error='interrupted by restart', updated_at=? WHERE status IN ('queued','running')")
+    .run(ts);
+  const missingAudio = db.prepare("SELECT id FROM lectures WHERE media_state='full' AND (audio_path IS NULL OR audio_path='')").all();
+  for (const { id } of missingAudio) {
+    const audioPath = path.join(DATA_DIR, 'media', id, 'audio.opus');
+    if (fs.existsSync(audioPath)) {
+      db.prepare('UPDATE lectures SET audio_path=?, updated_at=? WHERE id=?').run(audioPath, ts, id);
+    }
+  }
+  const missingDuration = db.prepare('SELECT * FROM lectures WHERE duration_sec = 0 OR duration_sec IS NULL').all();
+  for (const lec of missingDuration) {
+    const src = (lec.audio_path && fs.existsSync(lec.audio_path)) ? lec.audio_path : lec.original_path;
+    if (!src || !fs.existsSync(src)) continue;
+    const dur = await pipeline.ffprobeDuration(src);
+    if (dur > 0) db.prepare('UPDATE lectures SET duration_sec=?, updated_at=? WHERE id=?').run(dur, ts, lec.id);
+  }
+  rebuildSearchIndex();
+})().catch(e => console.error('boot recovery failed:', e.message));
 
 app.listen(PORT, '127.0.0.1', () => console.log(`أرشيف الشيخ أبو إسحاق الحويني – رحمه الله API on http://127.0.0.1:${PORT}`));

@@ -6,7 +6,10 @@ const { db, DATA_DIR, now, uid, getLecture, getTextState, rebuildSearchIndex,
   getSetting, setSetting } = require('./db');
 const { sha256Text } = require('./crypto');
 const { writeSyncFiles } = require('./exporters');
+const { reassemblePieces, groupPieces, formatGroup, REASSEMBLE_DEFAULTS } = require('./tinyasr');
 const nim = require('./nim');
+
+const RETRANSCRIBE_BATCH_SEC = 90;
 
 const ASR_WORKER = path.resolve(__dirname, '..', '..', 'scripts', 'asr-worker.js');
 
@@ -100,12 +103,9 @@ async function processLecture(lectureId, opts = {}) {
 
     setJob(jobId, 'running', 0.45, 'TinyASR ar');
     const res = await runAsr(pcmPath);
-    const segments = res.segments.map((s, idx) => ({
-      idx,
-      start_ms: Math.max(0, Math.round(s.start * 1000)),
-      end_ms: Math.max(0, Math.round(s.end * 1000)),
-      text: String(s.text || '').replace(/\n+/g, ' ').trim(),
-    })).filter(s => s.text);
+    /* TinyASR returns word/piece units; reassemble into sentences before DB insert. */
+    const segments = reassemblePieces(res.segments, REASSEMBLE_DEFAULTS)
+      .map((s, idx) => ({ idx, ...s }));
     const rawText = segments.map(s => s.text).join('\n');
 
     db.prepare('DELETE FROM sync_segments WHERE lecture_id = ?').run(lectureId);
@@ -188,12 +188,77 @@ async function retranscribeRange(lectureId, startSec, endSec) {
   try {
     await runFfmpeg(args);
     const res = await runAsr(tmp);
-    return res.segments.map(seg => ({
-      start_ms: Math.round((s + seg.start) * 1000),
-      end_ms: Math.round((s + seg.end) * 1000),
+    const pieces = res.segments.map(seg => ({
+      start: s + (Number(seg.start) || 0),
+      end: s + (Number(seg.end) || 0),
       text: String(seg.text || '').replace(/\n+/g, ' ').trim(),
-    })).filter(seg => seg.text);
+    })).filter(p => p.text);
+    return reassemblePieces(pieces, REASSEMBLE_DEFAULTS);
   } finally { try { fs.unlinkSync(tmp); } catch {} }
+}
+
+/**
+ * Batched, progress-tracked retranscription for [startSec, endSec|null].
+ * Decodes <=90s chunks sequentially so a single WASM call never holds a 24-min file,
+ * carrying the trailing partial sentence across batch boundaries so no sentence is
+ * cut mid-word. Final sentence proposal is stored in jobs.result_json.
+ */
+async function retranscribeBatches(lectureId, startSec, endSec, jobId) {
+  const lec = getLecture(lectureId);
+  if (!lec) throw new Error('lecture not found');
+  const src = lec.audio_path || lec.original_path;
+  if (!src || !fs.existsSync(src)) throw new Error('audio is unavailable (text-only media state)');
+  const s = Math.max(0, Number(startSec) || 0);
+  const hasEnd = endSec !== null && endSec !== undefined && endSec !== '' && Number.isFinite(Number(endSec));
+  /* Omitted/null endSec means "to the end of the media". */
+  const probedEnd = hasEnd ? Number(endSec) : (await ffprobeDuration(src) || lec.duration_sec || 0);
+  const end = Math.max(s, Number(probedEnd) || 0);
+  if (end <= s) throw new Error('empty retranscription range');
+  const batches = [];
+  for (let b = s; b < end; b += RETRANSCRIBE_BATCH_SEC) {
+    batches.push([b, Math.min(b + RETRANSCRIBE_BATCH_SEC, end)]);
+  }
+
+  const allSegments = [];
+  let carry = [];
+  const tmp = path.join(DATA_DIR, 'media', lectureId, `_batch_${jobId}.f32`);
+  try {
+    for (let i = 0; i < batches.length; i++) {
+      const [b, e] = batches[i];
+      setJob(jobId, 'running', 0.02 + 0.94 * (i / batches.length),
+        `TinyASR ar · ${Math.round(b)}–${Math.round(e)}s (${i + 1}/${batches.length})`);
+      await runFfmpeg(['-ss', String(b), '-i', src, '-t', String(Math.max(0.2, e - b)),
+        '-vn', '-f', 'f32le', '-ac', '1', '-ar', '16000', tmp]);
+      const res = await runAsr(tmp);
+      const pieces = res.segments.map(seg => ({
+        start: b + (Number(seg.start) || 0),
+        end: b + (Number(seg.end) || 0),
+        text: String(seg.text || '').replace(/\n+/g, ' ').trim(),
+      })).filter(p => p.text);
+      const groups = groupPieces(carry.concat(pieces), REASSEMBLE_DEFAULTS);
+      let nextCarry = [];
+      if (i < batches.length - 1) nextCarry = groups.pop() || [];
+      for (const g of groups) allSegments.push(formatGroup(g));
+      if (i < batches.length - 1) {
+        /* A trailing sentence-ending mark closes the sentence: no carry-over. */
+        if (nextCarry.length && /[.؟!]$/.test(nextCarry.at(-1).text.trim())) {
+          allSegments.push(formatGroup(nextCarry));
+          nextCarry = [];
+        }
+        carry = nextCarry;
+      }
+      setJob(jobId, 'running', 0.02 + 0.94 * ((i + 1) / batches.length),
+        `TinyASR ar · batch ${i + 1}/${batches.length}`);
+    }
+  } catch (err) {
+    setJob(jobId, 'error', 0, '', err.message);
+    throw err;
+  } finally { try { fs.unlinkSync(tmp); } catch {} }
+  const segments = allSegments.map((seg, idx) => ({ idx, ...seg }));
+  const message = `ok · ${segments.length} sentences · ${batches.length} batches`;
+  db.prepare('UPDATE jobs SET status=?, progress=?, message=?, result_json=?, error=?, updated_at=? WHERE id=?')
+    .run('done', 1, message, JSON.stringify({ segments }), '', now(), jobId);
+  return { jobId, segments, batches: batches.length };
 }
 
 /** Explicit user-approved text revision; raw_text is never modified. */
@@ -235,6 +300,7 @@ function updateSegments(lectureId, segments) {
 }
 
 module.exports = {
-  processLecture, retranscribeRange, applyApprovedText, updateSegments,
+  processLecture, retranscribeRange, retranscribeBatches, applyApprovedText, updateSegments,
   ffprobeDuration, detectSilence, makeJob, setJob,
+  RETRANSCRIBE_BATCH_SEC,
 };

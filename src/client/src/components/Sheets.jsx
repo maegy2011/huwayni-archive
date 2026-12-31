@@ -87,17 +87,59 @@ export function RetranscribeSheet({ lecture, onClose, onToast, onSaved }) {
   const [end, setEnd] = useState(Math.min(30, lecture.duration_sec || 30));
   const [proposal, setProposal] = useState(null);
   const [busy, setBusy] = useState(false);
+  const [jobId, setJobId] = useState(null);
+  const [jobProgress, setJobProgress] = useState(0);
+  const [jobMessage, setJobMessage] = useState('');
   const startSec = Number(start);
   const endSec = mode === 'to_end' ? null : Number(end);
   const valid = Number.isFinite(startSec) && startSec >= 0 &&
     (mode === 'to_end' || (Number.isFinite(endSec) && endSec > startSec));
+  /* Poll the queued batched ASR job every 1.5s, up to 10 minutes. */
+  useEffect(() => {
+    if (!jobId) return;
+    let cancelled = false;
+    let polls = 0;
+    const MAX_POLLS = 400; // 400 × 1.5s = 10 min
+    const poll = async () => {
+      if (cancelled) return;
+      polls += 1;
+      try {
+        const j = await get(`/api/jobs/${jobId}`);
+        if (cancelled) return;
+        setJobProgress(j.progress || 0);
+        setJobMessage(j.message || '');
+        if (j.status === 'done') {
+          setProposal(j.result_json?.segments || []);
+          setJobId(null); setBusy(false);
+          return;
+        }
+        if (j.status === 'error') {
+          onToast?.(j.error || 'تعذّر إعادة التفريغ');
+          setJobId(null); setBusy(false);
+          return;
+        }
+      } catch (e) {
+        if (cancelled) return;
+        onToast?.(e.message);
+        setJobId(null); setBusy(false);
+        return;
+      }
+      if (polls >= MAX_POLLS) {
+        onToast?.('انتهت مهلة الانتظار (10 دقائق) — تابع المهمة في شاشة الطابور');
+        setJobId(null); setBusy(false);
+      }
+    };
+    poll();
+    const timer = setInterval(poll, 1500);
+    return () => { cancelled = true; clearInterval(timer); };
+  }, [jobId]);
   const run = async () => {
     if (!valid || busy) return;
-    setBusy(true); setProposal(null);
+    setBusy(true); setProposal(null); setJobProgress(0); setJobMessage('');
     try {
       const r = await post(`/api/lectures/${lecture.id}/retranscribe`, { start_sec: startSec, end_sec: endSec });
-      setProposal(r.segments);
-    } catch (e) { onToast?.(e.message); } finally { setBusy(false); }
+      setJobId(r.jobId);
+    } catch (e) { onToast?.(e.message); setBusy(false); }
   };
   const apply = async () => {
     if (!proposal?.length || busy) return;
@@ -136,6 +178,13 @@ export function RetranscribeSheet({ lecture, onClose, onToast, onSaved }) {
             : `سيُعاد التفريغ من ${hms(startSec)} إلى ${hms(endSec)} فقط، مع الإبقاء على ما قبله وبعده.`}
         </p>
         {!valid && <p className="small" style={{ color: 'var(--destructive)' }}>تحقق من الثواني: «إلى» يجب أن تكون أكبر من «من».</p>}
+        {jobId && <div className="mt-4" role="status" aria-live="polite">
+          <div className="row wrap between small muted" style={{ marginBlockEnd: 6 }}>
+            <span>جارٍ التفريغ على دفعات… {jobMessage}</span>
+            <span className="num">{Math.round(jobProgress * 100)}%</span>
+          </div>
+          <div className="sanad"><div className="sanad-fill" style={{ width: `${Math.round(jobProgress * 100)}%` }} /></div>
+        </div>}
         {proposal && <div className="mt-4">
           <h3 className="small">المقترح ({proposal.length} جملة)</h3>
           <div className="diff-box reader mt-2">{proposal.map(p => `${hms(p.start_ms / 1000)}  ${p.text}`).join('\n') || 'لم يُتعرف على كلام في هذا النطاق'}</div>
