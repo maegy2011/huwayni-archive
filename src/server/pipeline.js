@@ -274,8 +274,12 @@ function applyApprovedText(lectureId, newText, kind = 'manual', note = {}) {
   const ts = getTextState(lectureId);
   const beforeHash = sha256Text(ts.approved_text);
   const afterHash = sha256Text(newText);
-  db.prepare('UPDATE text_state SET approved_text=?, revision_no=revision_no+1, word_hash=? WHERE lecture_id=?')
-    .run(newText, afterHash, lectureId);
+  /* Upsert: an interrupted ingest may leave no text_state row; a plain UPDATE would silently no-op. */
+  db.prepare(`INSERT INTO text_state (lecture_id, raw_text, formatted_text, approved_text, revision_no, word_hash)
+    VALUES (?, '', '', ?, 1, ?)
+    ON CONFLICT(lecture_id) DO UPDATE SET approved_text=excluded.approved_text,
+      revision_no=text_state.revision_no+1, word_hash=excluded.word_hash`)
+    .run(lectureId, newText, afterHash);
   db.prepare('INSERT INTO text_revisions (id, lecture_id, kind, before_hash, after_hash, diff_json, created_at) VALUES (?,?,?,?,?,?,?)')
     .run(uid(), lectureId, kind, beforeHash, afterHash, JSON.stringify(note), now());
   rebuildSearchIndex();
