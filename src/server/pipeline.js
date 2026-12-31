@@ -8,15 +8,18 @@ const { sha256Text } = require('./crypto');
 const { writeSyncFiles } = require('./exporters');
 const { reassemblePieces, groupPieces, formatGroup, REASSEMBLE_DEFAULTS } = require('./tinyasr');
 const nim = require('./nim');
+const { PauseSignal, CancelSignal } = require('./queue');
 
 const RETRANSCRIBE_BATCH_SEC = 90;
 
 const ASR_WORKER = path.resolve(__dirname, '..', '..', 'scripts', 'asr-worker.js');
 
 /** Async child process: never block the Express event loop while ASR/ffmpeg run for minutes. */
-function runChild(cmd, args, { timeout = 30 * 60 * 1000, maxOutput = 32 * 1024 * 1024 } = {}) {
+function runChild(cmd, args, { timeout = 30 * 60 * 1000, maxOutput = 32 * 1024 * 1024, control = null } = {}) {
   return new Promise((resolve, reject) => {
+    if (control?.cancelRequested) return reject(new CancelSignal());
     const child = spawn(cmd, args, { stdio: ['ignore', 'pipe', 'pipe'] });
+    control?.attachChild(child);
     let stdout = '', stderr = '', size = 0, settled = false;
     const timer = setTimeout(() => {
       settled = true; child.kill('SIGKILL');
@@ -37,18 +40,22 @@ function runChild(cmd, args, { timeout = 30 * 60 * 1000, maxOutput = 32 * 1024 *
     child.on('close', status => {
       if (settled) return;
       settled = true; clearTimeout(timer);
+      control?.attachChild(null);
+      if (control?.cancelRequested) return reject(new CancelSignal());
       if (status === 0) resolve({ stdout, stderr });
       else reject(new Error(`${path.basename(cmd)} failed: ${stderr.slice(-500)}`));
     });
   });
 }
 /** Run ASR in a short-lived child so WASM memory (~120 MiB) is released after each job. */
-async function runAsr(pcmPath) {
+async function runAsr(pcmPath, control = null) {
   const r = await runChild(process.execPath, ['--max-old-space-size=24', ASR_WORKER, pcmPath],
-    { timeout: 60 * 60 * 1000 });
+    { timeout: 60 * 60 * 1000, control });
   return JSON.parse(r.stdout);
 }
-async function runFfmpeg(args) { await runChild('ffmpeg', ['-y', '-v', 'error', ...args]); }
+async function runFfmpeg(args, control = null) {
+  await runChild('ffmpeg', ['-y', '-v', 'error', ...args], { control });
+}
 async function ffprobeDuration(file) {
   try {
     const r = await runChild('ffprobe', ['-v', 'error', '-show_entries', 'format=duration',
@@ -87,23 +94,29 @@ function makeJob(lectureId, kind) {
  * open sentence group across batch boundaries. Keeps WASM memory bounded on
  * long lectures and never holds the HTTP event loop.
  */
-async function batchedAsrSegments(src, start, end, jobId, { from = 0.02, to = 0.96 } = {}) {
+async function batchedAsrSegments(src, start, end, jobId, { from = 0.02, to = 0.96, control = null, resume = null, meta = null } = {}) {
   const s = Math.max(0, Number(start) || 0);
+  const allSegments = [...(resume?.segments || [])];
+  let carry = resume?.carry || [];
+  const cursor = resume?.cursorSec ?? s;
+  const doneBefore = resume?.doneBatches || 0;
+  const total = doneBefore + Math.max(1, Math.ceil((end - cursor) / RETRANSCRIBE_BATCH_SEC));
   const batches = [];
-  for (let b = s; b < end; b += RETRANSCRIBE_BATCH_SEC) {
+  for (let b = cursor; b < end; b += RETRANSCRIBE_BATCH_SEC) {
     batches.push([b, Math.min(b + RETRANSCRIBE_BATCH_SEC, end)]);
   }
-  const allSegments = [];
-  let carry = [];
   const tmp = path.join(DATA_DIR, 'media', jobId + '.f32');
   try {
     for (let i = 0; i < batches.length; i++) {
+      control?.check(); /* cooperative pause/stop at batch boundary */
       const [b, e] = batches[i];
-      setJob(jobId, 'running', from + (to - from) * (i / batches.length),
-        `TinyASR ar · ${Math.round(b)}–${Math.round(e)}s (${i + 1}/${batches.length})`);
+      const num = doneBefore + i + 1;
+      setJob(jobId, 'running', from + (to - from) * ((num - 1) / total),
+        `TinyASR ar · ${Math.round(b)}–${Math.round(e)}s (${num}/${total})`);
       await runFfmpeg(['-ss', String(b), '-i', src, '-t', String(Math.max(0.2, e - b)),
-        '-vn', '-f', 'f32le', '-ac', '1', '-ar', '16000', tmp]);
-      const res = await runAsr(tmp);
+        '-vn', '-f', 'f32le', '-ac', '1', '-ar', '16000', tmp], control);
+      const res = await runAsr(tmp, control);
+      control?.check();
       const pieces = res.segments.map(seg => ({
         start: b + (Number(seg.start) || 0),
         end: b + (Number(seg.end) || 0),
@@ -121,18 +134,23 @@ async function batchedAsrSegments(src, start, end, jobId, { from = 0.02, to = 0.
         }
         carry = nextCarry;
       }
-      setJob(jobId, 'running', from + (to - from) * ((i + 1) / batches.length),
-        `TinyASR ar · batch ${i + 1}/${batches.length}`);
+      control?.onProgress({
+        jobId, cursorSec: e, carry, segments: allSegments, doneBatches: num,
+        progress: from + (to - from) * (num / total), ...(meta || {}),
+      });
+      setJob(jobId, 'running', from + (to - from) * (num / total),
+        `TinyASR ar · batch ${num}/${total}`);
     }
   } finally { try { fs.unlinkSync(tmp); } catch {} }
-  return { segments: allSegments, batches: batches.length };
+  return { segments: allSegments, batches: doneBefore + batches.length };
 }
 
 /** Full ingest pipeline for a finalized upload or imported media file. */
-async function processLecture(lectureId, opts = {}) {
+async function processLecture(lectureId, opts = {}, control = null, resume = null) {
   const lec = getLecture(lectureId);
   if (!lec) throw new Error('lecture not found');
-  const jobId = makeJob(lectureId, 'transcribe');
+  /* On resume from a paused cursor, keep the original job row instead of creating a new one. */
+  const jobId = resume?.jobId || opts.jobId || makeJob(lectureId, 'transcribe');
   const mediaDir = path.join(DATA_DIR, 'media', lectureId);
   fs.mkdirSync(mediaDir, { recursive: true });
   try {
@@ -147,7 +165,7 @@ async function processLecture(lectureId, opts = {}) {
     const audioDur = await ffprobeDuration(audioPath) || duration;
     setJob(jobId, 'running', 0.38, 'TinyASR ar (batched)');
     const { segments: plainSegments, batches } = await batchedAsrSegments(audioPath, 0, audioDur, jobId,
-      { from: 0.38, to: 0.72 });
+      { from: 0.38, to: 0.72, control, resume });
     const segments = plainSegments.map((s, idx) => ({ idx, ...s }));
     const rawText = segments.map(s => s.text).join('\n');
 
@@ -206,9 +224,10 @@ async function processLecture(lectureId, opts = {}) {
     rebuildSearchIndex();
     writeSyncFiles(lectureId);
     setJob(jobId, 'done', 1, `ok · ${segments.length} sentences · ${batches} batches · ${formatNote}`);
-    return { lectureId, title, segments: segments.length, duration, silence_gaps: silence_gaps.length, formatNote };
+    return { lectureId, title, segments: segments.length, duration, silence_gaps: silence_gaps.length, formatNote,
+      message: `ok · ${segments.length} sentences · ${batches} batches` };
   } catch (err) {
-    setJob(jobId, 'error', 0, '', err.message);
+    if (!(err instanceof PauseSignal || err instanceof CancelSignal)) setJob(jobId, 'error', 0, '', err.message);
     throw err;
   }
 }
@@ -244,7 +263,7 @@ async function retranscribeRange(lectureId, startSec, endSec) {
  * carrying the trailing partial sentence across batch boundaries so no sentence is
  * cut mid-word. Final sentence proposal is stored in jobs.result_json.
  */
-async function retranscribeBatches(lectureId, startSec, endSec, jobId) {
+async function retranscribeBatches(lectureId, startSec, endSec, jobId, control = null, resume = null) {
   const lec = getLecture(lectureId);
   if (!lec) throw new Error('lecture not found');
   const src = lec.audio_path || lec.original_path;
@@ -257,9 +276,11 @@ async function retranscribeBatches(lectureId, startSec, endSec, jobId) {
   if (end <= s) throw new Error('empty retranscription range');
   let plain, batchCount;
   try {
-    ({ segments: plain, batches: batchCount } = await batchedAsrSegments(src, s, end, jobId));
+    ({ segments: plain, batches: batchCount } = await batchedAsrSegments(src, s, end, jobId, {
+      control, resume, meta: { startSec: s, endSec: hasEnd ? end : null },
+    }));
   } catch (err) {
-    setJob(jobId, 'error', 0, '', err.message);
+    if (!(err instanceof PauseSignal || err instanceof CancelSignal)) setJob(jobId, 'error', 0, '', err.message);
     throw err;
   }
   const segments = plain.map((seg, idx) => ({ idx, ...seg }));

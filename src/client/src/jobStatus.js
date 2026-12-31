@@ -4,9 +4,20 @@ import { toHindiDigits } from './utils';
 export const JOB_LABELS = {
   queued: 'في الطابور',
   running: 'جارٍ التفريغ',
+  paused: 'متوقف مؤقتاً',
+  cancelled: 'أُلغي',
   done: 'مكتمل',
   error: 'فشل',
 };
+export const STATUS_FILTERS = [
+  { id: 'all', label: 'الكل' },
+  { id: 'active', label: 'نشط' },
+  { id: 'queued', label: 'في الطابور' },
+  { id: 'paused', label: 'متوقف' },
+  { id: 'done', label: 'مكتمل' },
+  { id: 'error', label: 'فشل' },
+  { id: 'cancelled', label: 'أُلغي' },
+];
 export const KIND_LABELS = {
   transcribe: 'تفريغ',
   retranscribe: 'إعادة تفريغ',
@@ -14,6 +25,8 @@ export const KIND_LABELS = {
 export const TRANSCRIPT_LABELS = {
   queued: 'في طابور التفريغ',
   transcribing: 'جارٍ التفريغ',
+  paused: 'تفريغ متوقف مؤقتاً',
+  cancelled: 'أُلغي التفريغ',
   error: 'فشل التفريغ',
   no_text: 'بلا تفريغ',
   ready: 'مفرَّغة',
@@ -49,4 +62,33 @@ export function orderQueue(jobs = []) {
     if (r) return r;
     return rank(a) === 1 ? byTime(a, b) : -byTime(a, b);
   });
+}
+
+/** Normalize Arabic for search: strip diacritics and unify alef/ya/ta-marbuta. */
+export function normAr(s) {
+  return String(s || '').toLowerCase()
+    .replace(/[\u064B-\u065F\u0670]/g, '')
+    .replace(/[أإآٱ]/g, 'ا')
+    .replace(/ى/g, 'ي').replace(/ة/g, 'ه')
+    .replace(/\s+/g, ' ').trim();
+}
+
+/** Client-side filter + sort over all operations. */
+export function filterJobs(jobs = [], { status = 'all', kind = 'all', q = '', sort = 'queue' } = {}) {
+  const needle = normAr(q);
+  let out = jobs.filter(j => {
+    if (status === 'active' ? !['queued', 'running', 'paused'].includes(j.status) : status !== 'all' && j.status !== status) return false;
+    if (kind !== 'all' && j.kind !== kind) return false;
+    if (needle) {
+      const hay = normAr([j.lecture_title, j.message, formatJobMessage(j), j.error, KIND_LABELS[j.kind], JOB_LABELS[j.status], j.id]
+        .filter(Boolean).join(' '));
+      if (!hay.includes(needle)) return false;
+    }
+    return true;
+  });
+  if (sort === 'oldest') out.sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)));
+  else if (sort === 'progress') out.sort((a, b) => (b.progress || 0) - (a.progress || 0));
+  else if (sort === 'title') out.sort((a, b) => normAr(a.lecture_title).localeCompare(normAr(b.lecture_title), 'ar'));
+  else out = orderQueue(out);
+  return out;
 }

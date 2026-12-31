@@ -1,7 +1,8 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { AlertCircle, ArrowUpRight, Check, Clock, Loader2, Pause, Play, RefreshCw, RotateCcw, Upload, X } from 'lucide-react';
+import { AlertCircle, ArrowUpRight, Check, Clock, Loader2, Pause, Play, RefreshCw, RotateCcw, Search, Square, Trash2, Upload, X } from 'lucide-react';
 import { api, get, post, del } from '../api';
-import { JOB_LABELS, KIND_LABELS, formatJobMessage, orderQueue } from '../jobStatus';
+import { JOB_LABELS, KIND_LABELS, STATUS_FILTERS, filterJobs, formatJobMessage } from '../jobStatus';
+import ConfirmDialog from '../components/ConfirmDialog';
 import { toHindiDigits } from '../utils';
 
 const CHUNK = 2 * 1024 * 1024; // 2 MiB resumable chunks
@@ -18,24 +19,36 @@ const INGEST_CSS = `
 .ing-chip{display:inline-flex;align-items:center;gap:var(--space-1);min-height:var(--space-6);
   padding-inline:var(--space-2);border-radius:var(--radius-pill);border:1px solid var(--sand-line-subtle);
   background:var(--paper-0);font-size:var(--text-sm);color:var(--ink-2);white-space:nowrap}
-.ing-chip.running,.ing-chip.queued,.ing-chip.uploading,.ing-chip.pending{color:var(--olive);
+.ing-chip.running,.ing-chip.queued,.ing-chip.uploading,.ing-chip.pending,.ing-chip.paused{color:var(--olive);
   border-color:color-mix(in oklch,var(--olive) 40%,transparent)}
 .ing-chip.done{color:var(--seal);border-color:color-mix(in oklch,var(--seal) 40%,transparent)}
-.ing-chip.error{color:var(--destructive);border-color:color-mix(in oklch,var(--destructive) 40%,transparent)}
+.ing-chip.error,.ing-chip.cancelled{color:var(--destructive);border-color:color-mix(in oklch,var(--destructive) 40%,transparent)}
 .ing-row .btn{min-height:var(--space-8)}
+.ing-filters{display:flex;flex-direction:column;gap:var(--space-2);padding:var(--space-3);
+  background:var(--paper-1);border:1px solid var(--sand-line);border-radius:var(--radius-card);
+  margin-block-end:var(--space-3)}
+.ing-chips{display:flex;gap:var(--space-2);overflow-x:auto;overscroll-behavior-inline:contain;
+  scrollbar-width:thin;padding-block-end:var(--space-1)}
+.ing-chips .chip{flex:0 0 auto;min-height:var(--space-8)}
 `;
 
 function StatusIcon({ status }) {
   if (status === 'done') return <Check size={13} aria-hidden="true" />;
-  if (status === 'error') return <AlertCircle size={13} aria-hidden="true" />;
+  if (status === 'error' || status === 'cancelled') return <AlertCircle size={13} aria-hidden="true" />;
   if (status === 'running' || status === 'uploading') return <Loader2 size={13} aria-hidden="true" />;
+  if (status === 'paused') return <Pause size={13} aria-hidden="true" />;
   return <Clock size={13} aria-hidden="true" />;
 }
 
 export default function Ingest({ onOpen, onToast, onDirty }) {
   const [items, setItems] = useState([]); // upload queue: {key, file, uploadId, lectureId, received, status, error}
   const [jobs, setJobs] = useState([]);
-
+  const [queueInfo, setQueueInfo] = useState(null);
+  const [statusFilter, setStatusFilter] = useState('all');
+  const [kindFilter, setKindFilter] = useState('all');
+  const [sort, setSort] = useState('queue');
+  const [search, setSearch] = useState('');
+  const [deleteTarget, setDeleteTarget] = useState(null);
   const inputRef = useRef(null);
   const pausedRef = useRef(new Set());
   const workingRef = useRef(false);
@@ -46,16 +59,19 @@ export default function Ingest({ onOpen, onToast, onDirty }) {
     setItems(prev => prev.map(it => (it.key === key ? { ...it, ...patch } : it)));
   }, []);
 
-  const refreshJobs = useCallback(async () => {
-    try { setJobs(await get('/api/jobs')); } catch {}
+  const refresh = useCallback(async () => {
+    try {
+      const [j, q] = await Promise.all([get('/api/jobs'), get('/api/queue')]);
+      setJobs(j); setQueueInfo(q);
+    } catch {}
   }, []);
 
-  useEffect(() => { refreshJobs(); }, [refreshJobs]);
-  const active = jobs.some(j => j.status === 'running' || j.status === 'queued');
+  useEffect(() => { refresh(); }, [refresh]);
+  const active = jobs.some(j => j.status === 'running' || j.status === 'queued' || j.status === 'paused');
   useEffect(() => {
-    const t = setInterval(refreshJobs, active ? 2000 : 8000);
+    const t = setInterval(refresh, active ? 2000 : 8000);
     return () => clearInterval(t);
-  }, [active, refreshJobs]);
+  }, [active, refresh]);
 
   const pump = useCallback(async (item) => {
     const f = item.file;
@@ -71,11 +87,11 @@ export default function Ingest({ onOpen, onToast, onDirty }) {
     updateItem(item.key, { received: f.size, status: 'queued', lectureId: done.lectureId });
     onToast?.(`أُضيف للطابور: ${f.name}`);
     onDirty?.();
-    refreshJobs();
-  }, [onToast, onDirty, refreshJobs, updateItem]);
+    refresh();
+  }, [onToast, onDirty, refresh, updateItem]);
 
   /* Sequential upload worker: files are selected together, uploaded one by one;
-     the server enqueues each transcription on its single ASR worker. */
+     the server runs up to ASR_CONCURRENCY transcription sessions in parallel. */
   const processQueue = useCallback(async () => {
     if (workingRef.current) return;
     workingRef.current = true;
@@ -122,22 +138,34 @@ export default function Ingest({ onOpen, onToast, onDirty }) {
     setItems(prev => prev.filter(it => it.key !== item.key));
   };
 
+  const jobAction = async (id, action, msg) => {
+    try { await post(`/api/jobs/${id}/${action}`, {}); onToast?.(msg); await refresh(); }
+    catch (e) { onToast?.(e.message); }
+  };
   const retryJob = async (job) => {
     if (!job.lecture_id) return;
     try {
       await post(`/api/lectures/${job.lecture_id}/retranscribe`, { start_sec: 0, end_sec: null });
       onToast?.('أُعيدت المادة إلى طابور التفريغ');
-      await refreshJobs();
+      await refresh();
     } catch (e) { onToast?.(e.message); }
+  };
+  const confirmDelete = async () => {
+    if (!deleteTarget) return;
+    try {
+      await del(`/api/jobs/${deleteTarget.id}`, { confirm: 'DELETE' });
+      setItems(prev => prev.filter(it => it.lectureId !== deleteTarget.id));
+      onToast?.('حُذفت العملية من الطابور');
+      await refresh();
+    } catch (e) { onToast?.(e.message); }
+    finally { setDeleteTarget(null); }
   };
 
   const jobByLecture = new Map(jobs.map(j => [j.lecture_id, j]));
-  const orderedJobs = orderQueue(jobs);
-  const queuedCount = jobs.filter(j => j.status === 'queued').length;
-  const runningCount = jobs.filter(j => j.status === 'running').length;
+  const visibleJobs = filterJobs(jobs, { status: statusFilter, kind: kindFilter, q: search, sort });
 
   return (
-    <div className="page" style={{ maxWidth: 760 }}>
+    <div className="page" style={{ maxWidth: 820 }}>
       <style>{INGEST_CSS}</style>
       <h1 style={{ fontSize: 'var(--text-xl)', fontWeight: 600, marginBlockEnd: 16 }}>الرفع وطابور التفريغ</h1>
       <div className="card" style={{ marginBlockEnd: 20 }}>
@@ -145,7 +173,13 @@ export default function Ingest({ onOpen, onToast, onDirty }) {
         <button className="btn primary" style={{ width: '100%' }} onClick={() => inputRef.current?.click()}>
           <Upload size={16} /> اختر ملفاً أو عدة ملفات صوتية/مرئية
         </button>
-        <p className="small muted mt-2">تُرفع الملفات تباعاً، ويُنشأ لكل مادة تفريغ تلقائياً في طابور واحد · رفع مجزّأ قابل للاستئناف بلا حد أقصى لحجم الملف.</p>
+        <p className="small muted mt-2">تُرفع الملفات تباعاً، وتُفرَّغ عدة مواد في جلسات متوازية حتى {toHindiDigits(queueInfo?.max_concurrency || 2)} جلسات معاً · رفع مجزّأ قابل للاستئناف بلا حد لحجم الملف.</p>
+        {queueInfo && <div className="row wrap mt-2" style={{ gap: 6 }}>
+          <span className="chip">جلسات نشطة: <span className="num">{toHindiDigits(queueInfo.active)}</span> / {toHindiDigits(queueInfo.max_concurrency)}</span>
+          <span className="chip">في الانتظار: <span className="num">{toHindiDigits(queueInfo.queued)}</span></span>
+          <span className="chip">متوقف: <span className="num">{toHindiDigits(queueInfo.paused)}</span></span>
+          <span className="chip">ذاكرة حرة: <span className="num">{toHindiDigits(queueInfo.free_mb)}</span> MB</span>
+        </div>}
         {items.length > 0 && <div className="ing-list mt-4">
           {items.map(it => {
             const job = jobByLecture.get(it.lectureId);
@@ -182,21 +216,49 @@ export default function Ingest({ onOpen, onToast, onDirty }) {
 
       <div className="row wrap between" style={{ marginBlockEnd: 10 }}>
         <h2 style={{ fontSize: 'var(--text-lg)', fontWeight: 600, margin: 0 }}>
-          طابور التفريغ <span className="small muted">· {toHindiDigits(jobs.length)} مهمة</span>
+          كل العمليات <span className="small muted">· {toHindiDigits(visibleJobs.length)} من {toHindiDigits(jobs.length)}</span>
         </h2>
-        <button className="btn sm" onClick={refreshJobs}>
-          <RefreshCw size={13} /> تحديث
-        </button>
+        <button className="btn sm" onClick={refresh}><RefreshCw size={13} /> تحديث</button>
       </div>
-      {(runningCount > 0 || queuedCount > 0) && <p className="small muted" style={{ marginBlockEnd: 10 }}>
-        {runningCount ? `${toHindiDigits(runningCount)} قيد التفريغ` : ''}
-        {runningCount && queuedCount ? ' · ' : ''}
-        {queuedCount ? `${toHindiDigits(queuedCount)} في الانتظار` : ''} — تُنفَّذ المهام واحداً تلو الآخر حفاظاً على الذاكرة.
-      </p>}
+
+      <div className="ing-filters">
+        <div className="ing-chips" role="group" aria-label="تصفية حسب الحالة">
+          {STATUS_FILTERS.map(f => <button key={f.id} className={`chip ${statusFilter === f.id ? 'active' : ''}`}
+            onClick={() => setStatusFilter(f.id)} aria-pressed={statusFilter === f.id}>{f.label}</button>)}
+        </div>
+        <div className="row wrap" style={{ gap: 8 }}>
+          <label className="field" style={{ margin: 0, flex: '1 1 180px' }}>
+            <span className="small muted">بحث في العمليات</span>
+            <span className="row" style={{ gap: 6 }}>
+              <Search size={14} aria-hidden="true" />
+              <input value={search} onChange={e => setSearch(e.target.value)} placeholder="اسم المادة، رسالة، حالة…" aria-label="بحث في العمليات" />
+            </span>
+          </label>
+          <label className="field" style={{ margin: 0, flex: '0 1 140px' }}>
+            <span className="small muted">النوع</span>
+            <select value={kindFilter} onChange={e => setKindFilter(e.target.value)} aria-label="تصفية حسب النوع">
+              <option value="all">كل الأنواع</option>
+              <option value="transcribe">تفريغ</option>
+              <option value="retranscribe">إعادة تفريغ</option>
+            </select>
+          </label>
+          <label className="field" style={{ margin: 0, flex: '0 1 150px' }}>
+            <span className="small muted">الترتيب</span>
+            <select value={sort} onChange={e => setSort(e.target.value)} aria-label="ترتيب العمليات">
+              <option value="queue">الطابور (نشط أولاً)</option>
+              <option value="newest">الأحدث</option>
+              <option value="oldest">الأقدم</option>
+              <option value="progress">الأعلى تقدّماً</option>
+              <option value="title">اسم المادة</option>
+            </select>
+          </label>
+        </div>
+      </div>
+
       <div className="ing-list">
-        {orderedJobs.map(j => {
+        {visibleJobs.map(j => {
           const pct = Math.round((j.progress || 0) * 100);
-          const label = JOB_LABELS[j.status] || j.status;
+          const isLive = ['queued', 'running', 'paused'].includes(j.status);
           return <div key={j.id} className="ing-row">
             <div className="ing-main">
               <div className="row wrap between" style={{ gap: 'var(--space-2)' }}>
@@ -205,22 +267,35 @@ export default function Ingest({ onOpen, onToast, onDirty }) {
               </div>
               <div className="ing-bar"><div className="ing-bar-fill" style={{ width: `${pct}%` }} /></div>
               <div className="row wrap" style={{ gap: 6 }}>
-                <span className={`ing-chip ${j.status}`}><StatusIcon status={j.status} /> {label}</span>
+                <span className={`ing-chip ${j.status}`}><StatusIcon status={j.status} /> {JOB_LABELS[j.status] || j.status}</span>
                 <span className="ing-chip">{KIND_LABELS[j.kind] || j.kind}</span>
                 {j.status === 'queued' && <span className="small muted">الدور {toHindiDigits(jobs.filter(q => q.status === 'queued').findIndex(q => q.id === j.id) + 1)}</span>}
               </div>
-              <span className="small muted" style={{ color: j.status === 'error' ? 'var(--destructive)' : undefined }}>
+              <span className="small muted" style={{ color: j.status === 'error' || j.status === 'cancelled' ? 'var(--destructive)' : undefined }}>
                 {formatJobMessage(j)}
               </span>
             </div>
-            <div className="row" style={{ gap: 6 }}>
+            <div className="row wrap" style={{ gap: 6 }}>
+              {(j.status === 'queued' || j.status === 'running') &&
+                <button className="btn sm" onClick={() => jobAction(j.id, 'pause', 'أُوقفت المهمة مؤقتاً')}><Pause size={13} /> إيقاف مؤقت</button>}
+              {j.status === 'paused' &&
+                <button className="btn sm" onClick={() => jobAction(j.id, 'resume', 'استُؤنفت المهمة')}><Play size={13} /> استئناف</button>}
+              {isLive &&
+                <button className="btn sm danger" onClick={() => jobAction(j.id, 'stop', 'أُلغيت المهمة')}><Square size={13} /> إيقاف</button>}
+              {(j.status === 'error' || j.status === 'cancelled') && j.lecture_id &&
+                <button className="btn sm" onClick={() => retryJob(j)}><RotateCcw size={13} /> إعادة</button>}
               {j.lecture_id && <button className="btn sm" onClick={() => onOpen?.(j.lecture_id)}><ArrowUpRight size={13} /> المادة</button>}
-              {j.status === 'error' && j.lecture_id && <button className="btn sm" onClick={() => retryJob(j)}><RotateCcw size={13} /> إعادة</button>}
+              <button className="btn sm danger" title="حذف العملية" aria-label="حذف العملية"
+                onClick={() => setDeleteTarget(j)}><Trash2 size={13} /></button>
             </div>
           </div>;
         })}
-        {!jobs.length && <p className="empty">لا مهام حالياً</p>}
+        {!visibleJobs.length && <p className="empty">لا عمليات مطابقة</p>}
       </div>
+
+      {deleteTarget && <ConfirmDialog open title="حذف العملية" danger confirmLabel="حذف"
+        message={`هل تريد حذف عملية «${deleteTarget.lecture_title || deleteTarget.id}» من الطابور؟ لا تُحذف المادة ولا ملفاتها، تُحذف العملية فقط.`}
+        onClose={() => setDeleteTarget(null)} onConfirm={confirmDelete} />}
     </div>
   );
 }

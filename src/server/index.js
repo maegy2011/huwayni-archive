@@ -10,6 +10,7 @@ const {
 const { normalizeArabic, sha256Text } = require('./crypto');
 const nim = require('./nim');
 const pipeline = require('./pipeline');
+const jobQueue = require('./queue');
 const exporters = require('./exporters');
 
 const app = express();
@@ -46,22 +47,19 @@ function sendImage(res, file) {
   fs.createReadStream(file).pipe(res);
 }
 
-/* Single-worker queue: TinyASR WASM holds ~100 MiB; never run two jobs at once. */
-const queue = [];
-let busy = false;
-function enqueue(fn) {
-  return new Promise((resolve, reject) => {
-    queue.push({ fn, resolve, reject });
-    drain();
-  });
+/** Rebuild a queued/paused task from its job row so pause survives a server restart. */
+function makeTask(job) {
+  return (control, resume) => {
+    if (job.kind === 'retranscribe') {
+      return pipeline.retranscribeBatches(job.lecture_id, resume?.startSec ?? 0, resume?.endSec ?? null, job.id, control, resume)
+        .then(r => ({ message: `ok · ${r.segments.length} sentences · ${r.batches} batches` }));
+    }
+    return pipeline.processLecture(job.lecture_id, { jobId: job.id }, control, resume);
+  };
 }
-async function drain() {
-  if (busy || !queue.length) return;
-  busy = true;
-  const task = queue.shift();
-  try { task.resolve(await task.fn()); }
-  catch (e) { task.reject(e); }
-  finally { busy = false; drain(); }
+function enqueueJob(jobId) {
+  const job = db.prepare('SELECT * FROM jobs WHERE id=?').get(jobId);
+  return jobQueue.enqueue(makeTask(job), { jobId });
 }
 
 /** Latest job + derived transcript state so cards and the lecture screen can show live progress. */
@@ -71,6 +69,8 @@ function lectureProgress(lectureId, segmentCount) {
   let transcript_status = 'no_text';
   if (job?.status === 'queued') transcript_status = 'queued';
   else if (job?.status === 'running') transcript_status = 'transcribing';
+  else if (job?.status === 'paused') transcript_status = 'paused';
+  else if (job?.status === 'cancelled') transcript_status = 'cancelled';
   else if (job?.status === 'error') transcript_status = 'error';
   else if (segmentCount > 0) transcript_status = 'ready';
   return { job, transcript_status };
@@ -263,8 +263,9 @@ app.post('/api/uploads/:id/complete', async (req, res) => {
     original_path, original_mime, duration_sec, last_position_sec, created_at, updated_at)
     VALUES (?, ?, '', '', '[]', 'full', ?, ?, 0, 0, ?, ?)`)
     .run(lectureId, title || path.basename(up.filename, ext), originalPath, req.body?.mime || '', ts, ts);
-  res.json({ lectureId, status: 'processing' });
-  enqueue(() => pipeline.processLecture(lectureId, { title }))
+  const jobId = pipeline.makeJob(lectureId, 'transcribe');
+  res.json({ lectureId, jobId, status: 'processing' });
+  enqueueJob(jobId)
     .then(() => rebuildSearchIndex())
     .catch(err => console.error('pipeline error', lectureId, err.message));
 });
@@ -501,8 +502,9 @@ app.post('/api/lectures/:id/retranscribe', (req, res) => {
     const endSec = rawEnd === undefined || rawEnd === null || rawEnd === '' ? null : Number(rawEnd);
     const startSec = Number(req.body?.start_sec);
     const jobId = pipeline.makeJob(lec.id, 'retranscribe');
-    /* Batched work runs on the single-worker queue; client polls GET /api/jobs/:id. */
-    enqueue(() => pipeline.retranscribeBatches(lec.id, startSec, endSec, jobId))
+    /* Batched work runs on the multi-session queue; client polls GET /api/jobs/:id. */
+    db.prepare('UPDATE jobs SET message=? WHERE id=?').run(`نطاق ${startSec}ث – ${endSec == null ? 'النهاية' : endSec + 'ث'}`, jobId);
+    enqueueJob(jobId)
       .catch(err => console.error('retranscribe error', jobId, err.message));
     res.status(202).json({ jobId });
   } catch (e) { res.status(400).json({ error: e.message }); }
@@ -686,9 +688,50 @@ app.get('/api/search/windows', (req, res) => {
 });
 
 /* ---------- jobs & archive portability ---------- */
-app.get('/api/jobs', (_req, res) => res.json(db.prepare(`SELECT j.*, l.title AS lecture_title
-  FROM jobs j LEFT JOIN lectures l ON l.id=j.lecture_id
-  ORDER BY j.created_at DESC LIMIT 50`).all()));
+app.get('/api/queue', (_req, res) => res.json(jobQueue.summary()));
+app.get('/api/jobs', (req, res) => {
+  const { status, kind, q, sort } = req.query;
+  const lim = Math.min(200, Math.max(1, Number(req.query.limit) || 200));
+  let rows = db.prepare(`SELECT j.*, l.title AS lecture_title
+    FROM jobs j LEFT JOIN lectures l ON l.id=j.lecture_id
+    ORDER BY j.created_at DESC LIMIT 200`).all();
+  if (status && status !== 'all') {
+    rows = rows.filter(j => status === 'active'
+      ? ['queued', 'running', 'paused'].includes(j.status) : j.status === status);
+  }
+  if (kind && kind !== 'all') rows = rows.filter(j => j.kind === kind);
+  if (q) {
+    const needle = String(q).trim().toLowerCase();
+    rows = rows.filter(j => [j.lecture_title, j.message, j.error, j.kind, j.status, j.id]
+      .some(v => String(v || '').toLowerCase().includes(needle)));
+  }
+  if (sort === 'oldest') rows.sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)));
+  else if (sort === 'progress') rows.sort((a, b) => (b.progress || 0) - (a.progress || 0));
+  else if (sort === 'title') rows.sort((a, b) => String(a.lecture_title || '').localeCompare(String(b.lecture_title || ''), 'ar'));
+  else rows.sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)));
+  res.json(rows.slice(0, lim));
+});
+app.post('/api/jobs/:id/pause', (req, res) => {
+  const ok = jobQueue.pause(req.params.id);
+  if (!ok) return res.status(409).json({ error: 'لا يمكن إيقاف هذه المهمة مؤقتاً' });
+  res.json({ ok: true, status: 'paused' });
+});
+app.post('/api/jobs/:id/resume', (req, res) => {
+  const ok = jobQueue.resume(req.params.id, makeTask);
+  if (!ok) return res.status(409).json({ error: 'لا يمكن استئناف هذه المهمة' });
+  res.json({ ok: true, status: 'queued' });
+});
+app.post('/api/jobs/:id/stop', (req, res) => {
+  const ok = jobQueue.stop(req.params.id);
+  if (!ok) return res.status(404).json({ error: 'المهمة غير موجودة' });
+  res.json({ ok: true, status: 'cancelled' });
+});
+app.delete('/api/jobs/:id', (req, res) => {
+  if (!confirmed(req, res)) return;
+  const ok = jobQueue.remove(req.params.id);
+  if (!ok) return res.status(404).json({ error: 'المهمة غير موجودة' });
+  res.json({ ok: true, removed: req.params.id });
+});
 app.get('/api/jobs/:id', (req, res) => {
   const job = db.prepare(`SELECT j.*, l.title AS lecture_title FROM jobs j LEFT JOIN lectures l ON l.id=j.lecture_id WHERE j.id=?`).get(req.params.id);
   if (!job) return res.status(404).json({ error: 'job not found' });

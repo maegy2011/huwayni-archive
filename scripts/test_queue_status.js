@@ -69,6 +69,34 @@ const get = async p => (await fetch(BASE + p)).json();
     assert.equal(one.error, 'interrupted by restart');
     console.log('3. /api/jobs and /api/jobs/:id include lecture_title for the queue UI ok');
 
+    const summary = await get('/api/queue');
+    assert.ok(summary.max_concurrency >= 2);
+    assert.equal(typeof summary.free_mb, 'number');
+    console.log('4. /api/queue reports concurrency and free memory ok');
+
+    const filtered = await get('/api/jobs?status=error&q=%D9%81%D8%B4%D9%84');
+    assert.equal(filtered.length, 1);
+    assert.equal(filtered[0].id, 'job_err');
+    const sorted = await get('/api/jobs?sort=title');
+    assert.ok(sorted.length === 3);
+    const byKind = await get('/api/jobs?kind=retranscribe');
+    assert.equal(byKind.length, 1);
+    console.log('5. /api/jobs filter, search and sort ok');
+
+    /* Control endpoints: refusing to pause an unqueued DB row, stopping and confirmed deleting. */
+    const post = async (p) => {
+      const r = await fetch(BASE + p, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+      return { status: r.status, body: await r.json() };
+    };
+    assert.equal((await post('/api/jobs/job_queue/pause')).status, 409);
+    assert.equal((await post('/api/jobs/job_queue/stop')).status, 200);
+    assert.equal((await get('/api/jobs/job_queue')).status, 'cancelled');
+    assert.equal((await fetch(BASE + '/api/jobs/job_err', { method: 'DELETE' })).status, 400);
+    const del = await fetch(BASE + '/api/jobs/job_err?confirm=DELETE', { method: 'DELETE' });
+    assert.equal(del.status, 200);
+    assert.equal((await get('/api/jobs')).some(j => j.id === 'job_err'), false);
+    console.log('6. HTTP pause guard / stop / confirmed delete ok');
+
     console.log('ALL QUEUE STATUS CHECKS PASSED');
   } finally {
     srv.kill('SIGTERM');

@@ -11,7 +11,7 @@ export default function LectureCard({ lecture, onOpen, onDelete }) {
   const StateIcon = state === 'full' ? Video : state === 'audio_only' ? FileAudio : FileText;
   const notes = (lecture.notes_preview || []).filter(n => n && n.id != null);
   const ts = lecture.transcript_status;
-  const isActive = ts === 'queued' || ts === 'transcribing';
+  const isActive = ts === 'queued' || ts === 'transcribing' || ts === 'paused';
   const pct = lecture.job ? Math.round((lecture.job.progress || 0) * 100) : 0;
   return (
     <article className="card lecture-card lc-card" onClick={() => onOpen?.(lecture.id)} tabIndex={0} role="button"
@@ -45,7 +45,7 @@ export default function LectureCard({ lecture, onOpen, onDelete }) {
         <div className="lc-foot">
           {ts && ts !== 'ready' && <div className="lc-transcript">
             <div className="row wrap between" style={{ gap: 'var(--space-2)' }}>
-              <span className={`lc-status-chip ${isActive ? 'active' : ts === 'error' ? 'error' : ''}`}>
+              <span className={`lc-status-chip ${isActive ? 'active' : ts === 'error' || ts === 'cancelled' ? 'error' : ''}`}>
                 {TRANSCRIPT_LABELS[ts] || ts}
               </span>
               {isActive && <span className="num small">{toHindiDigits(pct)}٪</span>}

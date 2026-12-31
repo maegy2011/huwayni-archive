@@ -249,19 +249,19 @@ export default function Lecture({ id, initialSec, onBack, onToast, onDirty }) {
       </header>
 
       {data.transcript_status && data.transcript_status !== 'ready' && <section
-        className={`lec-job-banner ${data.transcript_status === 'error' ? 'error' : ''}`}
+        className={`lec-job-banner ${data.transcript_status === 'error' || data.transcript_status === 'cancelled' ? 'error' : ''}`}
         role="status" aria-live="polite">
         <div className="row wrap between" style={{ gap: 'var(--space-2)' }}>
           <strong>{TRANSCRIPT_LABELS[data.transcript_status] || data.transcript_status}</strong>
-          {(data.transcript_status === 'queued' || data.transcript_status === 'transcribing') && data.job
+          {['queued', 'transcribing', 'paused'].includes(data.transcript_status) && data.job
             && <span className="num small">{toHindiDigits(Math.round((data.job.progress || 0) * 100))}٪</span>}
         </div>
-        {(data.transcript_status === 'queued' || data.transcript_status === 'transcribing') && data.job && <>
+        {['queued', 'transcribing', 'paused'].includes(data.transcript_status) && data.job && <>
           <div className="lec-job-bar"><div className="lec-job-bar-fill"
             style={{ width: `${Math.round((data.job.progress || 0) * 100)}%` }} /></div>
           <span className="small muted">{formatJobMessage(data.job)}</span>
         </>}
-        {data.transcript_status === 'error' && <div className="row wrap between" style={{ gap: 'var(--space-2)' }}>
+        {(data.transcript_status === 'error' || data.transcript_status === 'cancelled') && <div className="row wrap between" style={{ gap: 'var(--space-2)' }}>
           <span className="small" style={{ color: 'var(--destructive)' }}>{formatJobMessage(data.job)}</span>
           {data.has_audio && <button className="btn sm" onClick={async () => {
             try {
