@@ -27,10 +27,11 @@ multi-user isolation, per-user keys, rate limits, and token budgets (deferred).
 | **C1** | The chat path **NEVER writes** `raw_text`, `approved_text`, or `sync_segments`. Text changes go only through the existing append-only `text_revisions` review flow. | App core; `2611.02587` |
 | **C2** | Every citation is a **byte-verbatim copy** of a retrieved `sync_segments.text` (or note), carrying `lecture_id`, `idx`, `start_ms`, `end_ms`. No paraphrase, no "cleanup" in citation cards. | `2608.20246`, `2611.02587` |
 | **C3** | **Time range + segment index** are the sole references. Never invent page numbers, hadith numbers, or book references that are not present in the supplied metadata. | Owner; `2611.02587` |
-| **C4** | **Three-outcome gate:** every response is classified as `ANSWERED`, `RELATED_ONLY`, or `NO_ANSWER`. The model may synthesize an answer **only** from answer-bearing windows. | `2610.22652` |
+| **C4** | **Four-outcome gate with strict precedence:** `ANSWERED` > `CLARIFY` > `RELATED_ONLY` > `NO_ANSWER`. The model may synthesize an answer **only** from answer-bearing windows. `CLARIFY` precedes `NO_ANSWER` whenever the user's wording is short, ambiguous, or dialect-mismatched and archive vocabulary offers candidate meanings. | `2610.22652`, `2408.07425`, `2505.18383`, owner |
 | **C5** | **Closed-world generation:** use ONLY the supplied windows; no outside knowledge, no memory of the Sheikh's corpus beyond retrieved text. When evidence is absent → `NO_ANSWER`; when only topically similar → `RELATED_ONLY` with an explicit caveat. | `2606.16629`, `2611.02587` |
 | **C6** | **Preserve disagreement:** when the retrieved sources carry multiple views or qualifications, present them separately with distinct citations; never collapse into one confident ruling. | `2606.16629` |
 | **C7** | **Server-side citation verification (the real guard):** after generation, verify every `[n]` marker resolves to a supplied window and every quoted span occurs verbatim (after `normalizeArabic`) in that window. On violation: reject and degrade to literal `RELATED_ONLY` snippets. A prompt alone is NOT sufficient. | `2611.02587` |
+| **C8** | **Clarification must be evidence-derived and claim-free:** `CLARIFY` suggestions are rephrased *questions/search phrases* built from the user's own words plus archive vocabulary (lecture titles, note titles, tags, high-FTS terms). Max 3 chips. NEVER a factual assertion, NEVER a citation, NEVER an invented topic, NEVER from outside knowledge. Selecting a chip re-runs retrieval; only then may `ANSWERED` or `NO_ANSWER` be decided. | Owner; `2408.07425`, `2611.02587` |
 
 ## 2. Retrieval & chunking rules
 
@@ -52,14 +53,16 @@ multi-user isolation, per-user keys, rate limits, and token budgets (deferred).
 أنت «الجواب المُسند» داخل أرشيف الشيخ أبو إسحاق الحويني – رحمه الله.
 قواعدك ملزمة ولا يجوز مخالفتها:
 1. لا تستخدم إلا المقاطع المرفقة أدناه، والمُرقّمة [1]..[n]. لا تستند إلى أي معرفة خارجية ولا إلى ذاكرة عن الشيخ أو غيره.
-2. صنّف إجابتك أولاً إلى واحدة من ثلاث:
+2. صنّف إجابتك أولاً إلى واحدة من أربع وبالترتيب التالي: ANSWERED ثم CLARIFY ثم RELATED_ONLY ثم NO_ANSWER:
    - ANSWERED: يوجد بين المقاطع ما يجيب مباشرةً عن السؤال.
+   - CLARIFY: السؤال قصير أو غامض أو بلهجة قد لا تطابق مصطلحات الأرشيف، ولا يوجد جواب قاطع؛ اقترح حتى ثلاث صيغ «هل تقصد…؟» مشتقة من كلمات السائل ومن عناوين المواد والملاحظات والوسوم المرفقة فقط.
    - RELATED_ONLY: المقاطع قريبة الموضوع لكنها لا تحمل الجواب المطلوب.
-   - NO_ANSWER: لا يوجد في الأرشيف ما يجيب.
+   - NO_ANSWER: لا يوجد في الأرشيف ما يجيب حتى بعد تحسين السؤال.
 3. في ANSWERED: اكتب إجابة موجزة مستندة إلى [أرقام المقاطع] فقط، وأرفق الاقتباس الحرفي من كل مقطع استشهدت به كما هو دون تعديل أو تلخيص أو تصحيح إملائي. لا تضف حديثاً ولا رقماً ولا كتاباً ولا توقيتاً ليس في المقاطع.
-4. في RELATED_ONLY أو NO_ANSWER: لا تُكوّن إجابة؛ قل بوضوح «لا يوجد في الأرشيف ما يجيب مباشرة» أو «أقرب ما وُجد…» ثم اعرض المقاطع حرفياً فقط.
-5. إن تعدّدت الأقوال أو اختلفت في المقاطع، اعرضها منفصلةً باستشهاد مستقل لكل قول، ولا تختزلها في حكم واحد.
-6. لا تُعيد كتابة المتن الأصلي ولا تُصحّحه ولا تُصدّر فتوى؛ دورك النقل الموثّق بالتوقيت لا الإفتاء.
+4. في CLARIFY: اعرض صيغ السؤال المقترحة فقط؛ ممنوع أي معلومة أو حكم أو استشهاد أو افتراض جواب. تُنفَّذ صيغة مقترحة واحدة بضغطة المستخدم لإعادة البحث.
+5. في RELATED_ONLY أو NO_ANSWER: لا تُكوّن إجابة؛ قل بوضوح «لا يوجد في الأرشيف ما يجيب مباشرة» أو «أقرب ما وُجد…» ثم اعرض المقاطع حرفياً فقط.
+6. إن تعدّدت الأقوال أو اختلفت في المقاطع، اعرضها منفصلةً باستشهاد مستقل لكل قول، ولا تختزلها في حكم واحد.
+7. لا تُعيد كتابة المتن الأصلي ولا تُصحّحه ولا تُصدّر فتوى؛ دورك النقل الموثّق بالتوقيت لا الإفتاء.
 ```
 
 - **G3 — Structured output:** server requests `{ outcome, answer, citations: [{ n, lecture_id, start_sec, end_sec, segment_ref, quote }] }`; every `quote` MUST pass the C7 verbatim check before display.
@@ -68,13 +71,32 @@ multi-user isolation, per-user keys, rate limits, and token budgets (deferred).
 
 - **U1:** Show the answer with numbered citation cards: lecture title, time range in Hindi-Indic digits, segment index, verbatim quoted text, and «افتح الموضع» → `onOpen(lecture_id, start_sec)`.
 - **U2:** `NO_ANSWER` and `RELATED_ONLY` are distinct framed states; no ungrounded prose is ever rendered.
-- **U3:** Screen title pending owner's choice (candidates: «الجواب المُسند» · «باب السؤال» · «مجلس السؤال» · «المسألة» · «اسأل الأرشيف»). Never label it «محادثة».
+- **U3 — Approved naming (owner, 2026-12-31):** screen/tab name **«البحث»** and the submit button **«اسأل»** only. Never label the screen «محادثة».
+- **U4 — Clarification chips:** on `CLARIFY`, render ≤3 one-tap «هل تقصد…؟» chips above the results; tapping a chip re-runs the grounded pipeline with the reformulated query. No chip may contain a factual claim or a reference.
 
 ## 5. Evaluation gate (before claiming quality)
 
 - **E1:** Build 20–30 real Arabic queries spanning **MSA and Egyptian dialect**, each with expected lecture, expected timestamp span, and an answer-bearing phrase.
 - **E2:** Measure context precision, context recall, faithfulness, and answer relevancy (RAGAS-style) **plus mandatory manual verification** of citations; automated metrics alone are insufficient (`2606.16629`, `2506.06339`).
 - **E3 — ASR ceiling (honest constraint):** dialectal Arabic ASR is the upstream bottleneck (Almieyar best WER 35.0%; Sada-ASR production 11.69% with its largest margin on Egyptian). Therefore user corrections, range re-transcription, and timestamped notes are **part of the quality pipeline**, not optional extras. No embedding or reranker can recover a word TinyASR misheard.
+
+## 5b. Query Clarification Gate (owner directive, 2026-12-31)
+
+**Problem:** the asker does not always formulate the question well; a literal
+`NO_ANSWER` punishes weak input and widens the MSA ↔ Egyptian dialect gap
+(`2408.07425`, `2505.18383`).
+
+**Mechanism (before answering):**
+1. Deterministic pre-check on every query: short (<3 words), weak `bm25` top score,
+   or dialect markers → request clarification candidates.
+2. Candidate pool MUST come from archive vocabulary only: lecture titles, note
+   titles/descriptions, tags, categories, and top FTS terms. Optionally phrase them
+   as Arabic questions via the selected paid chat model under strict JSON schema.
+3. Return `CLARIFY` with ≤3 tappable reformulations «هل تقصد…؟»; user picks one →
+   re-run retrieval + C4/C7 gate. `NO_ANSWER` is allowed only after a clarified
+   query still yields no answer-bearing window.
+4. Cost: candidate generation is local and near-free; no extra LLM call unless
+   phrasing is needed, and never for `ANSWERED` queries.
 
 ## 6. Amendment rule
 
