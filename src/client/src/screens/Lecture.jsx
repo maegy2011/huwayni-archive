@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ArrowRight, BookOpen, Check, ChevronDown, ChevronUp, Download, GitCompare, Image as ImageIcon,
   ListChecks, RefreshCw, SlidersHorizontal, Trash2, Video, Volume2 } from 'lucide-react';
 import { get, del, post } from '../api';
@@ -126,12 +126,23 @@ const LECTURE_CSS = `
 .lec-screen .confirm-dialog .confirm-message{color:var(--ink-1)}
 .lec-screen .confirm-dialog .confirm-details{background:var(--paper-0);border-color:var(--sand-line)}
 @media(max-width:640px){
-  .lec-hero{grid-template-columns:minmax(0,1fr);gap:var(--space-4)}
+  /* Mobile: media + current sentence are the primary above-the-fold stage. */
+  .lec-topbar{order:0}
+  .lec-job-banner{order:1}
+  .lec-player-slot{order:2}
+  .lec-hero{order:3;grid-template-columns:minmax(0,1fr);gap:var(--space-4)}
+  .lec-tabs{order:4}
+  .lec-panel,.lec-notes,.lec-review{order:5}
   .lec-top-actions{width:100%}
   .lec-top-actions .btn{flex:1 1 auto}
 }
 @media(max-width:480px){
   .lec-screen{gap:var(--space-4)}
+  .lec-topbar{flex-wrap:nowrap;gap:var(--space-2)}
+  .lec-top-actions{width:auto;flex:1 1 auto;flex-wrap:nowrap;justify-content:flex-end;overflow-x:auto;
+    scrollbar-width:none;-ms-overflow-style:none;overscroll-behavior-inline:contain}
+  .lec-top-actions::-webkit-scrollbar{display:none}
+  .lec-top-actions .btn{flex:0 0 auto}
   .lec-title{font-size:var(--text-xl)}
   .lec-hero{padding:var(--space-3)}
   .lec-hint{width:100%}
@@ -155,7 +166,14 @@ export default function Lecture({ id, initialSec, onBack, onToast, onDirty }) {
   const [deleting, setDeleting] = useState(false);
   const [coverSheet, setCoverSheet] = useState(false);
 
-  const load = useCallback(() => get(`/api/lectures/${id}`).then(setData).catch(e => onToast?.(e.message)), [id, onToast]);
+  const secInitRef = useRef(null);
+  const load = useCallback(() => get(`/api/lectures/${id}`).then(d => {
+    setData(d);
+    if (secInitRef.current !== id) {
+      secInitRef.current = id;
+      setSec(initialSec ?? d.last_position_sec ?? 0);
+    }
+  }).catch(e => onToast?.(e.message)), [id, initialSec, onToast]);
   useEffect(() => { load(); }, [load]);
   useEffect(() => {
     if (initialSec != null) setSec(initialSec);
@@ -201,10 +219,14 @@ export default function Lecture({ id, initialSec, onBack, onToast, onDirty }) {
       if (r.ok) { load(); onDirty?.(); }
     } catch (e) { onToast?.(e.message); }
   };
-  const playNote = (n) => {
+  const seekTo = (t, autoplay = false) => {
     const media = document.querySelector('.player video, .player audio');
-    if (media) { try { media.currentTime = n.start_sec; media.play(); } catch {} }
-    setSec(n.start_sec);
+    if (media) { try { media.currentTime = t; if (autoplay) media.play().catch(() => {}); } catch {} }
+    setSec(t);
+  };
+
+  const playNote = (n) => {
+    seekTo(n.start_sec, true);
     onToast?.(`تشغيل الملاحظة من ${n.start_sec.toFixed(1)}ث`);
   };
 
@@ -275,6 +297,8 @@ export default function Lecture({ id, initialSec, onBack, onToast, onDirty }) {
 
       <div className="lec-player-slot">
         <PlayerDeck lecture={data} notes={notes} onTime={setSec}
+          activeSec={sec} onSentenceSeek={t => seekTo(t)}
+          onOpenReader={() => { setTab('text'); setTextMode('reader'); }}
           onNoteCreated={d => setNoteDraft({ ...d, lecture_id: id })}
           onToast={onToast} />
       </div>
@@ -300,10 +324,8 @@ export default function Lecture({ id, initialSec, onBack, onToast, onDirty }) {
             <span className="small lec-hint">الضغط على أي جملة ينقل التشغيل إليها</span>
           </div>
           {textMode === 'reader'
-            ? <div className="lec-reader-shell"><SyncView segments={data.segments || []} activeSec={sec} onSeek={t => {
-                const m = document.querySelector('.player video, .player audio'); if (m) { try { m.currentTime = t; m.play(); } catch {} }
-                setSec(t);
-              }} onReview={() => setSheet('sync')} /></div>
+            ? <div className="lec-reader-shell"><SyncView segments={data.segments || []} activeSec={sec}
+                onSeek={t => seekTo(t, true)} onReview={() => setSheet('sync')} /></div>
             : <div className="lec-editor-panel"><BlockEditor lecture={data} text={data.text} activeSec={sec} onSaved={load} onToast={onToast} /></div>}
         </section>
       )}

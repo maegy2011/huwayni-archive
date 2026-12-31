@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Play, Pause, RotateCcw, RotateCw, Volume2, Video, CircleDot, Square, Repeat, Scissors } from 'lucide-react';
 import SanadStrip from './SanadStrip';
+import SentenceBox from './SentenceBox';
 import { url, post } from '../api';
 import { hms, shortTime } from '../utils';
 
@@ -26,9 +27,10 @@ const PLAYER_CSS = `
   background:color-mix(in oklch,var(--destructive) 12%,transparent)}
 .lec-badge-note{color:var(--ink-1);border-color:color-mix(in oklch,var(--brass) 40%,transparent);
   background:color-mix(in oklch,var(--brass) 12%,transparent)}
-.lec-media{width:100%;max-width:var(--measure);margin-inline:auto;border-radius:var(--radius-control);overflow:hidden;
-  background:var(--paper-0);border:1px solid var(--sand-line-subtle)}
-.lec-player video{display:block;width:100%;max-height:46dvh;background:var(--paper-0);border-radius:var(--radius-control)}
+.lec-media{width:100%;max-width:var(--measure);margin-inline:auto;padding:var(--space-2);border-radius:var(--radius-card);overflow:hidden;
+  background:var(--paper-0);border:1px solid var(--sand-line)}
+.lec-player video{display:block;width:100%;aspect-ratio:16/9;object-fit:contain;
+  max-height:min(42dvh,60vw);background:var(--paper-0);border-radius:var(--radius-control)}
 .lec-audio-deck{position:relative;display:flex;align-items:center;gap:var(--space-3);min-height:var(--space-12);
   padding:var(--space-3) var(--space-4);
   background:linear-gradient(135deg,color-mix(in oklch,var(--olive) 16%,var(--paper-0)),var(--paper-0))}
@@ -71,20 +73,23 @@ const PLAYER_CSS = `
   direction:ltr;unicode-bidi:isolate}
 .lec-shortcut{display:inline-flex;align-items:center;gap:var(--space-1);font-size:var(--text-sm);color:var(--ink-2);white-space:nowrap}
 @media(max-width:480px){
-  .lec-player{padding:var(--space-3)}
+  .lec-player{gap:var(--space-2);padding:var(--space-3)}
+  .lec-media{padding:var(--space-1)}
   .lec-player-title{font-size:var(--text-md)}
   .lec-timeline{padding:var(--space-3)}
   .lec-control-row .chip,.lec-control-row select{flex:1 1 auto}
 }
 @media(max-height:480px){
   .lec-player{gap:var(--space-2);padding:var(--space-3)}
+  .lec-media{padding:var(--space-1)}
   .lec-player video{max-height:32dvh}
   .lec-timeline,.lec-controls{gap:var(--space-2)}
   .lec-timeline{padding:var(--space-2) var(--space-3)}
 }
 `;
 
-export default function PlayerDeck({ lecture, notes = [], onTime, onNoteCreated, onToast }) {
+export default function PlayerDeck({ lecture, notes = [], onTime, onNoteCreated, onToast,
+  activeSec = 0, onSentenceSeek, onOpenReader }) {
   const mediaRef = useRef(null);
   const prefs = useMemo(() => ({
     speed: 1, skip_silence: 2, listen_only: false, loop_mode: 'once', repeat_n: 2, ...(lecture.playback_prefs || {}),
@@ -241,6 +246,9 @@ export default function PlayerDeck({ lecture, notes = [], onTime, onNoteCreated,
           <div className="lec-empty-media">الوسائط محذوفة (وضع «نص فقط») — النص والتوقيتات متاحة كاملة</div>
         )}
       </div>
+
+      <SentenceBox segments={lecture.segments || []} activeSec={activeSec}
+        onSeek={onSentenceSeek} onOpenReader={onOpenReader} />
 
       <div className="lec-timeline">
         <SanadStrip duration={duration} position={pos} notes={notes} activeNote={activeNote}
