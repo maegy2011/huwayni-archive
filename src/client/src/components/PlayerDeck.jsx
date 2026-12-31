@@ -89,7 +89,7 @@ const PLAYER_CSS = `
 `;
 
 export default function PlayerDeck({ lecture, notes = [], onTime, onNoteCreated, onToast,
-  activeSec = 0, onSentenceSeek, onOpenReader }) {
+  activeSec = 0, onSentenceSeek, onOpenReader, onNoteAtSentence }) {
   const mediaRef = useRef(null);
   const prefs = useMemo(() => ({
     speed: 1, skip_silence: 2, listen_only: false, loop_mode: 'once', repeat_n: 2, ...(lecture.playback_prefs || {}),
@@ -99,6 +99,7 @@ export default function PlayerDeck({ lecture, notes = [], onTime, onNoteCreated,
   const [listenOnly, setListenOnly] = useState(prefs.listen_only || lecture.media_state === 'audio_only');
   const [loopMode, setLoopMode] = useState(prefs.loop_mode);
   const [repeatN, setRepeatN] = useState(prefs.repeat_n);
+  const [autoFollow, setAutoFollow] = useState(prefs.auto_follow !== false);
   const [playing, setPlaying] = useState(false);
   const [pos, setPos] = useState(lecture.last_position_sec || 0);
   const [activeNote, setActiveNote] = useState(null);
@@ -120,9 +121,9 @@ export default function PlayerDeck({ lecture, notes = [], onTime, onNoteCreated,
   const persist = useCallback((position, extra = {}) => {
     post(`/api/lectures/${lecture.id}/progress`, {
       position_sec: position,
-      playback_prefs: { speed, skip_silence: skipSec, listen_only: listenOnly, loop_mode: loopMode, repeat_n: repeatN, ...extra },
+      playback_prefs: { speed, skip_silence: skipSec, listen_only: listenOnly, loop_mode: loopMode, repeat_n: repeatN, auto_follow: autoFollow, ...extra },
     }).catch(() => {});
-  }, [lecture.id, speed, skipSec, listenOnly, loopMode, repeatN]);
+  }, [lecture.id, speed, skipSec, listenOnly, loopMode, repeatN, autoFollow]);
 
   const seek = useCallback((sec) => {
     const m = mediaRef.current; if (!m) return;
@@ -247,7 +248,9 @@ export default function PlayerDeck({ lecture, notes = [], onTime, onNoteCreated,
         )}
       </div>
 
-      <SentenceBox segments={lecture.segments || []} activeSec={activeSec}
+      <SentenceBox segments={lecture.segments || []} activeSec={activeSec} notes={notes}
+        autoFollow={autoFollow} onAutoFollowChange={v => { setAutoFollow(v); persist(lastPos.current, { auto_follow: v }); }}
+        onNoteAtSentence={onNoteAtSentence || onNoteCreated} playing={playing}
         onSeek={onSentenceSeek} onOpenReader={onOpenReader} />
 
       <div className="lec-timeline">

@@ -69,19 +69,13 @@ export function SyncView({ segments = [], activeSec = 0, onSeek, onReview }) {
     }
     return idx;
   }, [segments, activeSec]);
-  const ref = useRef(null);
-  useEffect(() => {
-    if (activeIdx >= 0 && ref.current?.children[activeIdx]) {
-      ref.current.children[activeIdx].scrollIntoView({ block: 'nearest', behavior: 'smooth' });
-    }
-  }, [activeIdx]);
   return (
     <div>
       <div className="row between" style={{ marginBlockEnd: 12 }}>
         <span className="small muted">المزامنة جملة بجملة · {segments.length} جملة</span>
         <button className="btn sm" onClick={onReview}>مراجعة التوقيتات</button>
       </div>
-      <div ref={ref} className="card reader" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+      <div className="card reader" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
         {segments.map((s, i) => (
           <p key={i} className={i === activeIdx ? 'active-sentence' : ''} dir="rtl"
             onClick={() => onSeek?.(s.start_ms / 1000)} style={{ cursor: 'pointer', margin: 0, padding: 4 }}>

@@ -300,6 +300,7 @@ export default function Lecture({ id, initialSec, onBack, onToast, onDirty }) {
           activeSec={sec} onSentenceSeek={t => seekTo(t)}
           onOpenReader={() => { setTab('text'); setTextMode('reader'); }}
           onNoteCreated={d => setNoteDraft({ ...d, lecture_id: id })}
+          onNoteAtSentence={d => setNoteDraft({ ...d, lecture_id: id })}
           onToast={onToast} />
       </div>
 
