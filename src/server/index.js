@@ -5,7 +5,7 @@ const crypto = require('node:crypto');
 const express = require('express');
 const {
   db, DATA_DIR, now, uid, getLecture, listLectures, getTextState, getSegments,
-  getNotes, getSeries, search, getSetting, setSetting, rebuildSearchIndex,
+  getNotes, getSeries, search, searchSegments, getSetting, setSetting, rebuildSearchIndex,
 } = require('./db');
 const { normalizeArabic, sha256Text } = require('./crypto');
 const nim = require('./nim');
@@ -604,15 +604,60 @@ app.put('/api/series/:id/items', (req, res) => {
 });
 
 /* ---------- global search ---------- */
+/* Group adjacent ranked segments into coherent time windows (<=5s gap or <=5 cues). */
+function buildWindows(segs, maxGapMs = 5000, maxCues = 5) {
+  const byLecture = new Map();
+  for (const s of segs) {
+    if (!byLecture.has(s.lecture_id)) byLecture.set(s.lecture_id, []);
+    byLecture.get(s.lecture_id).push(s);
+  }
+  const windows = [];
+  for (const [lecture_id, list] of byLecture) {
+    list.sort((a, b) => a.start_ms - b.start_ms);
+    let cur = null;
+    for (const s of list) {
+      const adjacent = cur && (s.start_ms - cur.end_ms <= maxGapMs) && cur.segment_idxs.length < maxCues;
+      if (adjacent) {
+        cur.end_ms = Math.max(cur.end_ms, s.end_ms);
+        cur.segment_idxs.push(s.segment_ref);
+        cur.text += '\n' + s.text;
+        cur.rank = Math.min(cur.rank, s.rank);
+      } else {
+        if (cur) windows.push(cur);
+        cur = {
+          lecture_id, lecture_title: s.lecture_title,
+          start_ms: s.start_ms, end_ms: s.end_ms,
+          start_sec: s.start_sec, end_sec: s.end_sec,
+          segment_idxs: [s.segment_ref], text: s.text,
+          rank: s.rank, score: s.rank, source_type: 'window',
+        };
+      }
+    }
+    if (cur) windows.push(cur);
+  }
+  return windows.sort((a, b) => a.rank - b.rank);
+}
 app.get('/api/search', (req, res) => {
   const result = search(req.query.q, { type: req.query.type || 'all' });
+  const segs = searchSegments(req.query.q, { limit: 40 });
+  const bestByLecture = new Map();
+  for (const s of segs) if (!bestByLecture.has(s.lecture_id)) bestByLecture.set(s.lecture_id, s);
   const enrich = result.lectures.map(l => {
-    const segs = getSegments(l.id);
-    const q = normalizeArabic(req.query.q || '');
-    const hit = segs.find(s => normalizeArabic(s.text).includes(q));
-    return { ...serializeLecture(l), hit_sec: hit ? hit.start_ms / 1000 : null, hit_text: hit?.text || l.snippet || '' };
+    const hit = bestByLecture.get(l.id);
+    return { ...serializeLecture(l), hit_sec: hit ? hit.start_sec : null, hit_text: hit?.text || l.snippet || '' };
   });
-  res.json({ lectures: enrich, notes: result.notes.map(serializeNote) });
+  res.json({
+    lectures: enrich,
+    notes: result.notes.map(serializeNote),
+    segments: segs.map(s => ({ ...s, start_sec: +s.start_sec.toFixed(3), end_sec: +s.end_sec.toFixed(3) })),
+  });
+});
+app.get('/api/search/windows', (req, res) => {
+  const segs = searchSegments(req.query.q, { limit: Number(req.query.limit) || 40 });
+  const windows = buildWindows(segs).slice(0, Number(req.query.top) || 12).map(w => ({
+    ...w, start_sec: +(w.start_ms / 1000).toFixed(3), end_sec: +(w.end_ms / 1000).toFixed(3),
+  }));
+  res.json({ windows });
 });
 
 /* ---------- jobs & archive portability ---------- */
@@ -647,5 +692,8 @@ app.use((err, _req, res, _next) => {
   console.error('API error:', err.message);
   res.status(500).json({ error: err.message || 'internal error' });
 });
+
+/* Ensure FTS5 segment/note indices match the DB on every boot (crash/import safety). */
+try { rebuildSearchIndex(); } catch (e) { console.error('search index rebuild failed:', e.message); }
 
 app.listen(PORT, '127.0.0.1', () => console.log(`أرشيف الشيخ أبو إسحاق الحويني – رحمه الله API on http://127.0.0.1:${PORT}`));

@@ -124,6 +124,9 @@ CREATE VIRTUAL TABLE IF NOT EXISTS fts_lectures USING fts5(
 CREATE VIRTUAL TABLE IF NOT EXISTS fts_notes USING fts5(
   title, description, tags, category, body, tokenize='trigram'
 );
+CREATE VIRTUAL TABLE IF NOT EXISTS fts_segments USING fts5(
+  lecture_id UNINDEXED, idx UNINDEXED, start_ms UNINDEXED, end_ms UNINDEXED, body, tokenize='trigram'
+);
 `);
 
 /* Idempotent migrations for archives created before cover support. */
@@ -180,9 +183,44 @@ function rebuildSearchIndex() {
   const notes = db.prepare('SELECT rowid, title, description, tags_json, category FROM notes').all();
   const insNote = db.prepare('INSERT INTO fts_notes (rowid, title, description, tags, category, body) VALUES (?, ?, ?, ?, ?, ?)');
   for (const n of notes) {
-    insNote.run(n.rowid, normalizeArabic(n.title), normalizeArabic(n.description),
-      normalizeArabic(JSON.parse(n.tags_json || '[]').join(' ')), normalizeArabic(n.category), '');
+    const tags = normalizeArabic(JSON.parse(n.tags_json || '[]').join(' '));
+    const desc = normalizeArabic(n.description);
+    insNote.run(n.rowid, normalizeArabic(n.title), desc, tags, normalizeArabic(n.category),
+      [n.title, n.description, tags, n.category].filter(Boolean).join(' ').normalize('NFC'));
   }
+  /* Segment-level index: canonical time-aligned source, ranked by bm25(). */
+  db.exec('DELETE FROM fts_segments;');
+  const insSeg = db.prepare('INSERT INTO fts_segments (rowid, lecture_id, idx, start_ms, end_ms, body) VALUES (?, ?, ?, ?, ?, ?)');
+  const allSegs = db.prepare('SELECT id, lecture_id, idx, start_ms, end_ms, text FROM sync_segments ORDER BY lecture_id, idx').all();
+  for (const s of allSegs) {
+    insSeg.run(s.id, s.lecture_id, s.idx, s.start_ms, s.end_ms, normalizeArabic(s.text));
+  }
+}
+
+/** Ranked segment retrieval with time coordinates; no linear scan over all segments. */
+function searchSegments(q, { limit = 30 } = {}) {
+  const raw = String(q || '').trim();
+  if (!raw) return [];
+  const norm = normalizeArabic(raw);
+  const term = norm.replace(/["'*]/g, ' ').trim();
+  const like = `%${norm}%`;
+  const base = `SELECT f.rowid AS segment_id, f.lecture_id, l.title AS lecture_title,
+    f.idx, f.start_ms, f.end_ms, s.text, bm25(fts_segments, 0, 0, 0, 0, 1.0) AS rank
+    FROM fts_segments f JOIN sync_segments s ON s.id = f.rowid
+    JOIN lectures l ON l.id = f.lecture_id`;
+  let rows = [];
+  if (term.length >= 3) {
+    rows = db.prepare(`${base} WHERE fts_segments MATCH ? ORDER BY rank LIMIT ?`).all(`"${term}"`, limit);
+  }
+  if (!rows.length) {
+    rows = db.prepare(`${base} WHERE normalize_ar(s.text) LIKE ? ORDER BY f.lecture_id, f.idx LIMIT ?`)
+      .all(like, limit);
+    rows = rows.map(r => ({ ...r, rank: 0 }));
+  }
+  return rows.map(r => ({
+    ...r, start_sec: r.start_ms / 1000, end_sec: r.end_ms / 1000,
+    segment_ref: r.idx, source_type: 'segment',
+  }));
 }
 
 /** FTS5 trigram requires >=3 chars; shorter queries fall back to LIKE. */
@@ -224,5 +262,5 @@ db.function('normalize_ar', { deterministic: true }, (v) => normalizeArabic(v));
 module.exports = {
   db, DATA_DIR, DB_PATH, now, uid,
   getSetting, setSetting, getLecture, listLectures, getTextState,
-  getSegments, getNotes, getSeries, rebuildSearchIndex, search,
+  getSegments, getNotes, getSeries, rebuildSearchIndex, search, searchSegments,
 };

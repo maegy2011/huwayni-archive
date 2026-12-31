@@ -416,9 +416,9 @@ export function SeriesPickerSheet({ series, lectures, onClose, onSaved, onToast 
 }
 
 export function SearchOverlay({ query, onClose, onOpen }) {
-  const [res, setRes] = useState({ lectures: [], notes: [] });
+  const [res, setRes] = useState({ lectures: [], notes: [], segments: [] });
   useEffect(() => {
-    if (!query.trim()) return setRes({ lectures: [], notes: [] });
+    if (!query.trim()) return setRes({ lectures: [], notes: [], segments: [] });
     const t = setTimeout(() => get(`/api/search?q=${encodeURIComponent(query)}`).then(setRes).catch(() => {}), 180);
     return () => clearTimeout(t);
   }, [query]);
@@ -436,6 +436,18 @@ export function SearchOverlay({ query, onClose, onOpen }) {
               {l.hit_sec != null && <span className="small" style={{ color: 'var(--brass)' }}>الانتقال إلى <span className="num">{hms(l.hit_sec)}</span></span>}
             </button>)}
           </div>
+          {(res.segments || []).length > 0 && <div>
+            <div className="row wrap small muted" style={{ marginBlockEnd: 8 }}>مقاطع مطابقة · مرتّبة بالأهمية ({res.segments.length})</div>
+            {res.segments.slice(0, 8).map((s, i) => <button key={`${s.lecture_id}-${s.segment_id}-${i}`} className="note-card"
+              style={{ width: '100%', textAlign: 'right', marginBlockEnd: 6 }}
+              onClick={() => { onClose(); onOpen(s.lecture_id, s.start_sec); }}>
+              <span className="row wrap between small muted">
+                <strong style={{ color: 'var(--ink-1)' }}>{s.lecture_title}</strong>
+                <span className="num" style={{ color: 'var(--brass)' }}>{hms(s.start_sec)} – {hms(s.end_sec)}</span>
+              </span>
+              <span className="small" style={{ color: 'var(--ink-2)' }}>{s.text?.slice(0, 180)}</span>
+            </button>)}
+          </div>}
           <div>
             <div className="row wrap small muted" style={{ marginBlockEnd: 8 }}>الملاحظات ({res.notes.length})</div>
             {res.notes.map(n => <button key={n.id} className="note-card" style={{ width: '100%', textAlign: 'right', marginBlockEnd: 6 }}
@@ -445,7 +457,7 @@ export function SearchOverlay({ query, onClose, onOpen }) {
               <span className="small muted">{n.description?.slice(0, 120)}</span>
             </button>)}
           </div>
-          {!res.lectures.length && !res.notes.length && <p className="empty">لا نتائج مطابقة</p>}
+          {!res.lectures.length && !res.notes.length && !(res.segments || []).length && <p className="empty">لا نتائج مطابقة</p>}
         </div>
       </div>
     </Backdrop>
