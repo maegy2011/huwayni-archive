@@ -129,23 +129,38 @@ const LIBRARY_CSS = `
 .lc-bar{height:var(--space-1);border-radius:var(--radius-pill);background:var(--paper-2);overflow:hidden}
 .lc-bar-fill{height:100%;background:var(--olive);border-radius:var(--radius-pill)}
 @media(max-width:640px){
+  .lib-screen{gap:var(--space-4)}
+  .lib-head{gap:var(--space-2);padding-block-end:var(--space-3)}
+  .lib-sub{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
   .lib-stats{grid-template-columns:repeat(2,minmax(0,1fr))}
   .lib-stat:nth-child(even){border-inline-end:0}
   .lib-stat:nth-child(-n+2){border-block-end:1px solid var(--sand-line-subtle)}
+  .lib-filters{padding:var(--space-2);scroll-snap-type:x proximity}
+  .lib-filters .lib-filter{scroll-snap-align:start}
   .lib-skeleton{grid-template-columns:minmax(0,1fr)}
-  .lib-skel-cover{aspect-ratio:16/9}
+  .lib-skel-cover{aspect-ratio:21/9}
   .lecture-card.lc-card{grid-template-columns:minmax(0,1fr);gap:var(--space-3)}
-  .lecture-card.lc-card .cover-frame.lc-cover{aspect-ratio:16/9;height:auto}
+  .lecture-card.lc-card .cover-frame.lc-cover{aspect-ratio:21/9;height:auto;max-height:calc(var(--space-12) * 2)}
   .lecture-card.lc-card .lc-title{font-size:var(--text-md)}
 }
 @media(max-width:480px){
   .lib-head h1{font-size:var(--text-xl)}
-  .lib-stat{padding:var(--space-3)}
+  .lib-seal.seal{font-size:var(--text-sm);line-height:1.45}
+  .lib-stat{padding:var(--space-3);gap:0}
+  .lib-stat-value,.lib-stat-value .num{font-size:var(--text-lg)}
+  .lib-stat-label{white-space:normal;line-height:1.35}
   .lib-filters .lib-filter{max-width:min(220px,72vw)}
   .lib-section-title{font-size:var(--text-lg)}
+  .lib-sections{gap:var(--space-6)}
   .lib-state{padding:var(--space-8) var(--space-4)}
+  .lc-top{gap:var(--space-1)}
+  .lc-meta{gap:var(--space-1) var(--space-2);flex:1 1 auto}
+  .lc-tags.tags-strip .chip,.lc-resume,.lc-status-chip{min-height:var(--space-6)}
 }
-@media(max-height:480px){.lib-state{padding:var(--space-5)}}
+@media(max-height:480px){
+  .lib-state{padding:var(--space-5)}
+  .lecture-card.lc-card .cover-frame.lc-cover{max-height:var(--space-12)}
+}
 `;
 
 const STAT_CARDS = [

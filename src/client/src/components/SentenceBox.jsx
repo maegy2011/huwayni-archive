@@ -93,6 +93,11 @@ const SENTENCE_CSS = `
   .lec-roll-progress{margin-inline:calc(var(--space-2) * -1)}
   .lec-sentence-nav .icon-btn{flex:0 0 auto}
 }
+@media(max-width:360px){
+  /* 56px keeps the 44px note-marker button + 4px brass rule + 4px inset intact. */
+  :root{--lec-roll-margin:calc(var(--space-10) + var(--space-4))}
+  .lec-sentence-label{font-size:var(--text-sm)}
+}
 @media(max-height:480px){
   :root{--lec-roll-step:calc(var(--space-5) + var(--space-1))}
   .lec-sentence{padding:var(--space-2) var(--space-3);gap:var(--space-1)}

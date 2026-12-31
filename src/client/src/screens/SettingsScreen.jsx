@@ -138,10 +138,19 @@ const SETTINGS_CSS = `
 .stg-lock-row{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-2);min-width:0;max-width:100%}
 .stg-lock-row input{flex:1 1 calc(var(--space-10) * 4);min-width:0}
 @media(max-width:480px){
+  .stg-head{gap:var(--space-2);padding-block-end:var(--space-3)}
   .stg-head h1{font-size:var(--text-xl)}
-  .stg-card{padding:var(--space-4)}
+  .stg-card{padding:var(--space-4);gap:var(--space-3)}
+  .stg-card-head{padding-block-end:var(--space-3)}
+  .stg-card-title{font-size:var(--text-lg)}
   .stg-block{padding:var(--space-3)}
-  .stg-sheikh-form input,.stg-sheikh-form input[type=file],.stg-sheikh-form .btn{flex:1 1 100%}
+  .stg-row > .btn{flex:1 1 auto}
+  .stg-row-grow{flex:1 1 100%;width:100%}
+  .stg-model-trigger{flex:1 1 calc(100% - var(--stg-touch) - var(--space-2))}
+  .stg-actions .btn{flex:1 1 100%}
+  .stg-sheikh-form input,.stg-sheikh-form input[type=file],.stg-sheikh-form .btn{flex:1 1 100%;width:100%}
+  .stg-lock-row input{flex:1 1 100%;width:100%}
+  .stg-lock-row .btn{flex:1 1 auto}
   .stg-gallery{grid-template-columns:minmax(0,1fr)}
   .stg-choice-row .chip{flex:1 1 calc(50% - var(--space-2))}
   .stg-state{padding:var(--space-6) var(--space-4)}

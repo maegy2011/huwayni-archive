@@ -53,11 +53,19 @@ const NOTES_CSS = `
 .ns-time-pill{display:inline-flex;align-items:center;min-height:var(--space-6);padding-inline:var(--space-2);border-radius:var(--radius-pill);border:1px solid color-mix(in oklch,var(--brass) 38%,transparent);background:color-mix(in oklch,var(--brass) 12%,transparent);color:var(--ink-1);font-size:var(--text-sm);white-space:nowrap}
 .ns-cat-chip{min-height:var(--space-6);padding-inline:var(--space-2);font-size:var(--text-sm);color:var(--olive);border-color:color-mix(in oklch,var(--olive) 32%,transparent);background:color-mix(in oklch,var(--olive) 10%,transparent)}
 @media(max-width:480px){
+  .ns-head{gap:var(--space-2);padding-block-end:var(--space-3)}
   .ns-head h1{font-size:var(--text-xl)}
   .ns-sort{width:100%;justify-content:space-between}
   .ns-sort .chip{flex:1 1 auto}
-  .ns-tab{padding-inline:var(--space-2);gap:var(--space-1)}
+  .ns-tab{padding-inline:var(--space-2);gap:var(--space-1);font-size:var(--text-sm)}
   .ns-grid{gap:var(--space-3)}
+  .ns-section-head{flex-direction:column;align-items:flex-start;gap:var(--space-1)}
+  .ns-controls .btn{flex:1 1 auto}
+  .ns-progress-label{flex:1 1 100%;margin-inline-start:0}
+  .ns-queue-item .ns-queue-head{flex:1 1 100%}
+  .ns-queue-actions{flex:1 1 100%;justify-content:flex-end;
+    padding-block-start:var(--space-2);border-block-start:1px solid var(--sand-line-subtle)}
+  .ns-queue-actions .icon-btn{flex:1 1 0}
 }
 @media(min-width:1024px){
   .ns-grid{gap:var(--space-5)}
@@ -336,12 +344,12 @@ export default function NotesScreen({ onOpen, onToast, onDirty }) {
           {session.map((n, i) => <div key={n.id}
             className={`note-card ns-queue-item ${playingIdx === i ? 'active' : ''}`}
             style={playingIdx === i ? { borderInlineStart: 'var(--space-1) solid var(--brass)' } : undefined}>
-            <div className="row between wrap" style={{ gap: 'var(--space-2)' }}>
+            <div className="row between wrap ns-queue-head" style={{ gap: 'var(--space-2)' }}>
               <span className="row" style={{ gap: 'var(--space-2)' }}>
                 <span className="ns-step num" aria-hidden="true">{i + 1}</span>
                 <span className="small" style={{ color: 'var(--ink-2)' }}>{lectureTitle(n.lecture_id)}</span>
               </span>
-              <div className="row" style={{ gap: 'var(--space-1)' }}>
+              <div className="row ns-queue-actions" style={{ gap: 'var(--space-1)' }}>
                 <button className="icon-btn" aria-label={`تشغيل الملاحظة ${i + 1}`}
                   onClick={() => { setSessionRunning(false); playFrom(i); }}><Play size={16} aria-hidden="true" /></button>
                 <button className="icon-btn danger" aria-label={`إزالة الملاحظة ${i + 1}`}

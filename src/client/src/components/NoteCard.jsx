@@ -36,7 +36,7 @@ export default function NoteCard({ note, active = false, busy = false, meta = nu
           background: 'color-mix(in oklch, var(--brass) 12%, transparent)',
           color: 'var(--ink-1)', fontSize: 'var(--text-sm)',
         }}>{shortTime(note.start_sec)} – {shortTime(note.end_sec)}</span>
-        <div className="row wrap" style={{ gap: 'var(--space-1)' }}>
+        <div className="row wrap nc-actions" style={{ gap: 'var(--space-1)' }}>
           <button className="icon-btn" title="تشغيل من بداية الملاحظة" aria-label="تشغيل من بداية الملاحظة"
             style={{ background: 'var(--olive)', color: 'var(--on-olive)', borderRadius: 'var(--radius-pill)' }}
             onClick={() => onPlay?.(note)}><Play size={16} aria-hidden="true" /></button>

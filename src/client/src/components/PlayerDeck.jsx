@@ -75,9 +75,14 @@ const PLAYER_CSS = `
 @media(max-width:480px){
   .lec-player{gap:var(--space-2);padding:var(--space-3)}
   .lec-media{padding:var(--space-1)}
+  .lec-player video{max-height:min(34dvh,56vw)}
   .lec-player-title{font-size:var(--text-md)}
   .lec-timeline{padding:var(--space-3)}
+  .lec-shortcut{display:none}
+  .lec-group-label{flex:1 1 100%}
   .lec-control-row .chip,.lec-control-row select{flex:1 1 auto}
+  .lec-repeat-input{flex:0 0 calc(var(--space-12) + var(--space-3))}
+  .lec-time{margin-inline-start:0}
 }
 @media(max-height:480px){
   .lec-player{gap:var(--space-2);padding:var(--space-3)}

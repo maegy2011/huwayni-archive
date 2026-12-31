@@ -33,13 +33,13 @@ export default function BlockEditor({ lecture, text, activeSec, onSaved, onToast
     } catch (e) { onToast?.(e.message); }
   };
   const btn = (Icon, label, action) => (
-    <button type="button" className="icon-btn" style={{ minWidth: 36, minHeight: 36 }} title={label} aria-label={label}
+    <button type="button" className="icon-btn" title={label} aria-label={label}
       onClick={() => action?.()}><Icon size={16} /></button>
   );
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-      <div className="row wrap" style={{ gap: 4 }}>
+      <div className="row wrap" style={{ gap: 'var(--space-2)' }}>
         {btn(Bold, 'عريض', () => editor?.chain().focus().toggleBold().run())}
         {btn(Italic, 'مائل', () => editor?.chain().focus().toggleItalic().run())}
         {btn(Heading2, 'عنوان فرعي', () => editor?.chain().focus().toggleHeading({ level: 2 }).run())}

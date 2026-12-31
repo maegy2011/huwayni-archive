@@ -30,6 +30,29 @@ const INGEST_CSS = `
 .ing-chips{display:flex;gap:var(--space-2);overflow-x:auto;overscroll-behavior-inline:contain;
   scrollbar-width:thin;padding-block-end:var(--space-1)}
 .ing-chips .chip{flex:0 0 auto;min-height:var(--space-8)}
+.ing-search{flex:1 1 180px}.ing-kind{flex:0 1 140px}.ing-sort{flex:0 1 150px}
+.ing-row-actions{flex:0 0 auto}
+@media(max-width:640px){
+  .ing-row{gap:var(--space-3);padding:var(--space-3)}
+  .ing-row .btn,.ing-chips .chip{min-height:calc(var(--space-10) + var(--space-1))}
+  .ing-filters{padding:var(--space-3)}
+  .ing-chip{white-space:normal;max-width:100%;overflow-wrap:anywhere}
+  .ing-search,.ing-kind,.ing-sort{flex:1 1 100%}
+  .ing-chips{scroll-snap-type:x proximity}
+  .ing-chips .chip{scroll-snap-align:start;max-width:min(220px,72vw);white-space:normal}
+}
+@media(max-width:480px){
+  .ing-main{flex:1 1 100%}
+  .ing-chip{white-space:normal;max-width:100%;overflow-wrap:anywhere}
+  .ing-row-actions{flex:1 1 100%;justify-content:flex-start;gap:var(--space-2);
+    padding-block-start:var(--space-3);border-block-start:1px solid var(--sand-line-subtle)}
+  .ing-row-actions .btn{flex:1 1 auto}
+}
+@media(max-height:480px){
+  .ing-filters{gap:var(--space-2);padding:var(--space-2)}
+  .ing-row{gap:var(--space-2);padding:var(--space-2) var(--space-3)}
+  .ing-row-actions{padding-block-start:var(--space-2)}
+}
 `;
 
 function StatusIcon({ status }) {
@@ -203,7 +226,7 @@ export default function Ingest({ onOpen, onToast, onDirty }) {
                   {job ? ` · ${formatJobMessage(job)}` : ''}</span>
                 {it.error && <span className="small" style={{ color: 'var(--destructive)' }}>{it.error}</span>}
               </div>
-              <div className="row" style={{ gap: 6 }}>
+              <div className="row ing-row-actions" style={{ gap: 6 }}>
                 {it.status === 'uploading' && <button className="btn sm" onClick={() => pauseItem(it.key)}><Pause size={13} /> إيقاف</button>}
                 {it.status === 'paused' && <button className="btn sm" onClick={() => resumeItem(it.key)}><Play size={13} /> استئناف</button>}
                 {job?.status === 'done' && <button className="btn sm" onClick={() => onOpen?.(job.lecture_id)}><ArrowUpRight size={13} /> فتح</button>}
@@ -227,14 +250,14 @@ export default function Ingest({ onOpen, onToast, onDirty }) {
             onClick={() => setStatusFilter(f.id)} aria-pressed={statusFilter === f.id}>{f.label}</button>)}
         </div>
         <div className="row wrap" style={{ gap: 8 }}>
-          <label className="field" style={{ margin: 0, flex: '1 1 180px' }}>
+          <label className="field ing-search" style={{ margin: 0 }}>
             <span className="small muted">بحث في العمليات</span>
             <span className="row" style={{ gap: 6 }}>
               <Search size={14} aria-hidden="true" />
               <input value={search} onChange={e => setSearch(e.target.value)} placeholder="اسم المادة، رسالة، حالة…" aria-label="بحث في العمليات" />
             </span>
           </label>
-          <label className="field" style={{ margin: 0, flex: '0 1 140px' }}>
+          <label className="field ing-kind" style={{ margin: 0 }}>
             <span className="small muted">النوع</span>
             <select value={kindFilter} onChange={e => setKindFilter(e.target.value)} aria-label="تصفية حسب النوع">
               <option value="all">كل الأنواع</option>
@@ -242,7 +265,7 @@ export default function Ingest({ onOpen, onToast, onDirty }) {
               <option value="retranscribe">إعادة تفريغ</option>
             </select>
           </label>
-          <label className="field" style={{ margin: 0, flex: '0 1 150px' }}>
+          <label className="field ing-sort" style={{ margin: 0 }}>
             <span className="small muted">الترتيب</span>
             <select value={sort} onChange={e => setSort(e.target.value)} aria-label="ترتيب العمليات">
               <option value="queue">الطابور (نشط أولاً)</option>
@@ -275,7 +298,7 @@ export default function Ingest({ onOpen, onToast, onDirty }) {
                 {formatJobMessage(j)}
               </span>
             </div>
-            <div className="row wrap" style={{ gap: 6 }}>
+            <div className="row wrap ing-row-actions" style={{ gap: 6 }}>
               {(j.status === 'queued' || j.status === 'running') &&
                 <button className="btn sm" onClick={() => jobAction(j.id, 'pause', 'أُوقفت المهمة مؤقتاً')}><Pause size={13} /> إيقاف مؤقت</button>}
               {j.status === 'paused' &&

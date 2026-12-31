@@ -127,6 +127,7 @@ const LECTURE_CSS = `
 .lec-screen .confirm-dialog .confirm-details{background:var(--paper-0);border-color:var(--sand-line)}
 @media(max-width:640px){
   /* Mobile: media + current sentence are the primary above-the-fold stage. */
+  .lec-screen{gap:var(--space-3)}
   .lec-topbar{order:0}
   .lec-job-banner{order:1}
   .lec-player-slot{order:2}
@@ -137,19 +138,27 @@ const LECTURE_CSS = `
   .lec-top-actions .btn{flex:1 1 auto}
 }
 @media(max-width:480px){
-  .lec-screen{gap:var(--space-4)}
+  .lec-screen{gap:var(--space-3)}
   .lec-topbar{flex-wrap:nowrap;gap:var(--space-2)}
+  .lec-topbar .btn{min-height:var(--lec-touch);padding-inline:var(--space-3)}
   .lec-top-actions{width:auto;flex:1 1 auto;flex-wrap:nowrap;justify-content:flex-end;overflow-x:auto;
     scrollbar-width:none;-ms-overflow-style:none;overscroll-behavior-inline:contain}
   .lec-top-actions::-webkit-scrollbar{display:none}
   .lec-top-actions .btn{flex:0 0 auto}
   .lec-title{font-size:var(--text-xl)}
-  .lec-hero{padding:var(--space-3)}
-  .lec-hint{width:100%}
-  .lec-tab{padding-inline:var(--space-3)}
+  .lec-hero{padding:var(--space-3);gap:var(--space-2)}
+  .lec-hero-cover.cover-frame{max-height:calc(var(--space-12) * 2)}
+  .lec-hint{display:none}
+  .lec-mode-bar{padding:var(--space-2);gap:var(--space-2)}
+  .lec-mode-btns{width:100%}
+  .lec-mode-btn{flex:1 1 auto;padding-inline:var(--space-3)}
+  .lec-tabs{gap:0;padding:var(--space-1)}
+  .lec-tab{padding-inline:var(--space-2);gap:var(--space-1);font-size:var(--text-sm)}
   .lec-state{padding:var(--space-8) var(--space-4)}
 }
 @media(max-height:480px){
+  .lec-screen{gap:var(--space-2)}
+  .lec-hero{padding:var(--space-2)}
   .lec-state{padding:var(--space-5)}
 }
 `;

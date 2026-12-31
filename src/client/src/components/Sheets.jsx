@@ -5,9 +5,29 @@ import ConfirmDialog from './ConfirmDialog';
 import CoverImage from './CoverImage';
 import { hms, mergeRetranscribedSegments } from '../utils';
 
+/** Scoped mobile rules for shared sheets: 44px targets and wrap-safe Arabic rows. */
+const SHEETS_CSS = `
+.sy-row{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-2);padding:var(--space-2) var(--space-3)}
+.sy-time{flex:0 1 76px;width:auto;max-width:88px;min-width:0;min-height:calc(var(--space-10) + var(--space-1))}
+.sy-text{flex:1 1 120px;min-width:0;min-height:calc(var(--space-10) + var(--space-1));margin:0}
+.sy-del{flex:0 0 auto;min-width:44px;min-height:44px;margin-inline-start:auto}
+.srch-result{min-height:44px;width:100%;text-align:right;padding:var(--space-3);marginBlockEnd:var(--space-2)}
+.cv-preview{flex:0 0 auto;width:min(148px,42vw);height:auto;aspect-ratio:148/86}
+.cv-file{width:100%;min-width:0;max-width:100%}
+@media(max-width:480px){
+  .sy-row{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto;gap:var(--space-2)}
+  .sy-text{grid-column:1 / -1;grid-row:2}
+  .sy-del{grid-column:3;grid-row:1;margin-inline-start:0}
+  .sy-arrow{display:none}
+  .cv-preview{width:100%;max-width:180px}
+  .cv-file{flex:1 1 100%;font-size:var(--text-sm)}
+}
+`;
+
 const Backdrop = ({ children, onClose }) => (
   <div className="sheet-backdrop" onClick={e => e.target === e.currentTarget && onClose?.()}>
     <div className="sheet" role="dialog" aria-modal="true" style={{ maxWidth: 'min(760px, 100%)' }}>
+      <style>{SHEETS_CSS}</style>
       {children}
     </div>
   </div>
@@ -64,12 +84,12 @@ export function SyncReviewSheet({ lecture, onClose, onSaved, onToast }) {
         <p className="small muted" style={{ marginBlockEnd: 12 }}>تعديل التوقيتات والربط بالمقطع فقط — لا يمس نص الجملة آلياً.</p>
         <div style={{ display: 'grid', gap: 8, minWidth: 0 }}>
           {segs.map((s, i) => (
-            <div key={i} className="card row wrap" style={{ gap: 6, padding: 8 }}>
-              <input className="chip num" style={{ width: 64, flex: '0 0 64px', minWidth: 0 }} value={s.start} onChange={e => change(i, 'start', e.target.value)} aria-label="بداية بالثواني" />
-              <span className="small muted">→</span>
-              <input className="chip num" style={{ width: 64, flex: '0 0 64px', minWidth: 0 }} value={s.end} onChange={e => change(i, 'end', e.target.value)} aria-label="نهاية بالثواني" />
-              <input className="field" style={{ flex: '1 1 120px', margin: 0, minHeight: 34, minWidth: 0 }} value={s.text} onChange={e => change(i, 'text', e.target.value)} />
-              <button className="icon-btn" style={{ minWidth: 32, minHeight: 32, marginInlineStart: 'auto' }} title="حذف الجملة"
+            <div key={i} className="card sy-row" style={{ padding: 'var(--space-2) var(--space-3)' }}>
+              <input className="chip num sy-time" value={s.start} onChange={e => change(i, 'start', e.target.value)} aria-label="بداية بالثواني" />
+              <span className="small muted sy-arrow" aria-hidden="true">→</span>
+              <input className="chip num sy-time" value={s.end} onChange={e => change(i, 'end', e.target.value)} aria-label="نهاية بالثواني" />
+              <input className="field sy-text" value={s.text} onChange={e => change(i, 'text', e.target.value)} aria-label="نص الجملة" />
+              <button className="icon-btn sy-del" title="حذف الجملة" aria-label="حذف الجملة"
                 onClick={() => setSegs(a => a.filter((_, j) => j !== i))}><Trash2 size={14} /></button>
             </div>
           ))}
@@ -319,11 +339,11 @@ export function CoverSheet({ lecture, onClose, onSaved, onToast }) {
       <div className="sheet-body">
         <h3 className="small" style={{ marginBlockEnd: 8 }}>صورة يدوية لهذه المادة</h3>
         <div className="row wrap" style={{ gap: 10 }}>
-          <div className="cover-frame" style={{ width: 148, height: 86 }}>
+          <div className="cover-frame cv-preview">
             {preview ? <img src={preview} alt="معاينة الصورة" /> : <CoverImage src={lecture.cover_url} alt="غلاف المادة" />}
           </div>
           <div style={{ flex: '1 1 160px', minWidth: 0, display: 'grid', gap: 8 }}>
-            <input type="file" accept="image/*" onChange={e => setFile(e.target.files?.[0] || null)} aria-label="اختيار صورة المادة" />
+            <input type="file" accept="image/*" className="cv-file" onChange={e => setFile(e.target.files?.[0] || null)} aria-label="اختيار صورة المادة" />
             <div className="row wrap" style={{ gap: 6 }}>
               <button className="btn sm primary" onClick={saveManual} disabled={!file || busy}><ImagePlus size={14} /> حفظ صورة المادة</button>
               {lecture.has_manual_cover && <button className="btn sm danger" onClick={() => setRemoveConfirm(true)} disabled={busy}><Trash2 size={14} /> إزالة</button>}
@@ -350,8 +370,8 @@ export function CoverSheet({ lecture, onClose, onSaved, onToast }) {
         <div className="field mt-4" style={{ marginBlockEnd: 0 }}>
           <label>إضافة صورة شيخ جديد</label>
           <div className="row wrap" style={{ gap: 6 }}>
-            <input value={name} onChange={e => setName(e.target.value)} placeholder="اسم الشيخ (مثلاً: الحويني)" style={{ flex: '1 1 140px' }} />
-            <input type="file" accept="image/*" onChange={e => setSheikhFile(e.target.files?.[0] || null)} aria-label="صورة الشيخ" style={{ flex: '1 1 140px' }} />
+            <input value={name} onChange={e => setName(e.target.value)} placeholder="اسم الشيخ (مثلاً: الحويني)" style={{ flex: '1 1 140px', minWidth: 0 }} />
+            <input type="file" accept="image/*" className="cv-file" onChange={e => setSheikhFile(e.target.files?.[0] || null)} aria-label="صورة الشيخ" style={{ flex: '1 1 140px' }} />
             <button className="btn sm primary" onClick={addSheikh} disabled={!name.trim() || !sheikhFile || busy}><Upload size={14} /> حفظ</button>
           </div>
         </div>
@@ -478,7 +498,7 @@ export function SearchOverlay({ query, onClose, onOpen }) {
         <div style={{ display: 'grid', gap: 14, minWidth: 0 }}>
           <div>
             <div className="row wrap small muted" style={{ marginBlockEnd: 8 }}><Search size={13} /> المواد ({res.lectures.length})</div>
-            {res.lectures.map(l => <button key={l.id} className="note-card" style={{ width: '100%', textAlign: 'right', marginBlockEnd: 6 }}
+            {res.lectures.map(l => <button key={l.id} className="note-card srch-result"
               onClick={() => { onClose(); onOpen(l.id, l.hit_sec); }}>
               <strong>{l.title}</strong>
               <span className="small muted">{l.hit_text?.slice(0, 140)}</span>
@@ -487,8 +507,7 @@ export function SearchOverlay({ query, onClose, onOpen }) {
           </div>
           {(res.segments || []).length > 0 && <div>
             <div className="row wrap small muted" style={{ marginBlockEnd: 8 }}>مقاطع مطابقة · مرتّبة بالأهمية ({res.segments.length})</div>
-            {res.segments.slice(0, 8).map((s, i) => <button key={`${s.lecture_id}-${s.segment_id}-${i}`} className="note-card"
-              style={{ width: '100%', textAlign: 'right', marginBlockEnd: 6 }}
+            {res.segments.slice(0, 8).map((s, i) => <button key={`${s.lecture_id}-${s.segment_id}-${i}`} className="note-card srch-result"
               onClick={() => { onClose(); onOpen(s.lecture_id, s.start_sec); }}>
               <span className="row wrap between small muted">
                 <strong style={{ color: 'var(--ink-1)' }}>{s.lecture_title}</strong>
@@ -499,7 +518,7 @@ export function SearchOverlay({ query, onClose, onOpen }) {
           </div>}
           <div>
             <div className="row wrap small muted" style={{ marginBlockEnd: 8 }}>الملاحظات ({res.notes.length})</div>
-            {res.notes.map(n => <button key={n.id} className="note-card" style={{ width: '100%', textAlign: 'right', marginBlockEnd: 6 }}
+            {res.notes.map(n => <button key={n.id} className="note-card srch-result"
               onClick={() => { onClose(); onOpen(n.lecture_id, n.start_sec); }}>
               <span className="num small" style={{ color: 'var(--brass)' }}>{hms(n.start_sec)}</span>
               <strong>{n.title || 'ملاحظة'}</strong>

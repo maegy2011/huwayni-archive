@@ -263,4 +263,30 @@ a{color:inherit;text-decoration:none}
   .sheet-foot{padding-block:var(--space-2)}
   .sheet-body{padding-block:var(--space-3)}
 }
+
+/* Mobile-first shell rhythm: shared touch targets, safe-area clearance, no horizontal spill.
+   Desktop (>=1024px) and :root tokens are untouched. */
+@media(max-width:640px){
+  .field input,.field textarea,.field select{min-height:44px}
+  .field textarea{min-height:88px}
+  .toast{inset-inline:var(--space-3);width:auto;max-width:calc(100vw - var(--space-6))}
+  .note-card .nc-actions{flex:1 1 100%;justify-content:flex-end}
+  .sheet-foot .btn{flex:1 1 auto}
+  /* Lecture screen hides bottom-nav and FAB; reclaim their clearance. */
+  .page.lec-screen{padding-block-end:calc(var(--space-6) + env(safe-area-inset-bottom,0px))}
+}
+@media(max-width:360px){
+  .icon-btn:has(.brand-logo),.header .brand-logo{width:84px;min-width:84px}
+  .header{gap:var(--space-1)}
+  .global-search{margin-inline:var(--space-1)}
+  .global-search input{padding-inline:var(--space-3)}
+  .header-actions{gap:0}
+  .bottom-nav .nav-item{font-size:0.625rem;padding-inline:0}
+}
+@media(max-height:480px){
+  .page{padding-block-end:calc(72px + env(safe-area-inset-bottom,0px))}
+  .page.lec-screen{padding-block-end:calc(var(--space-4) + env(safe-area-inset-bottom,0px))}
+  .field textarea{min-height:64px}
+  .sheet-foot .btn{min-height:44px}
+}
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
