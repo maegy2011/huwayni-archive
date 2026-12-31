@@ -1,0 +1,220 @@
+{
+ "segments": [
+  {
+   "idx": 0,
+   "start_ms": 1440,
+   "end_ms": 1480,
+   "text": "هو"
+  },
+  {
+   "idx": 1,
+   "start_ms": 2560,
+   "end_ms": 2920,
+   "text": "سفر"
+  },
+  {
+   "idx": 2,
+   "start_ms": 3360,
+   "end_ms": 3560,
+   "text": "القلب"
+  },
+  {
+   "idx": 3,
+   "start_ms": 4000,
+   "end_ms": 4040,
+   "text": "إلى"
+  },
+  {
+   "idx": 4,
+   "start_ms": 4320,
+   "end_ms": 4840,
+   "text": "المحبوب،"
+  },
+  {
+   "idx": 5,
+   "start_ms": 6240,
+   "end_ms": 6920,
+   "text": "والدخول"
+  },
+  {
+   "idx": 6,
+   "start_ms": 7200,
+   "end_ms": 7400,
+   "text": "تحت"
+  },
+  {
+   "idx": 7,
+   "start_ms": 7680,
+   "end_ms": 8200,
+   "text": "رقه"
+  },
+  {
+   "idx": 8,
+   "start_ms": 8640,
+   "end_ms": 9800,
+   "text": "وعبوديته،"
+  },
+  {
+   "idx": 9,
+   "start_ms": 11040,
+   "end_ms": 11880,
+   "text": "واستنكاف"
+  },
+  {
+   "idx": 10,
+   "start_ms": 12160,
+   "end_ms": 12200,
+   "text": "أن"
+  },
+  {
+   "idx": 11,
+   "start_ms": 12480,
+   "end_ms": 12840,
+   "text": "يصرف"
+  },
+  {
+   "idx": 12,
+   "start_ms": 13280,
+   "end_ms": 13320,
+   "text": "شيء"
+  },
+  {
+   "idx": 13,
+   "start_ms": 13920,
+   "end_ms": 13960,
+   "text": "من"
+  },
+  {
+   "idx": 14,
+   "start_ms": 14240,
+   "end_ms": 14280,
+   "text": "ذلك"
+  },
+  {
+   "idx": 15,
+   "start_ms": 14880,
+   "end_ms": 14920,
+   "text": "إلى"
+  },
+  {
+   "idx": 16,
+   "start_ms": 15200,
+   "end_ms": 15400,
+   "text": "غيره."
+  },
+  {
+   "idx": 17,
+   "start_ms": 17240,
+   "end_ms": 17280,
+   "text": "هذا"
+  },
+  {
+   "idx": 18,
+   "start_ms": 17560,
+   "end_ms": 18080,
+   "text": "أجمع"
+  },
+  {
+   "idx": 19,
+   "start_ms": 18360,
+   "end_ms": 18880,
+   "text": "تعريف"
+  },
+  {
+   "idx": 20,
+   "start_ms": 19320,
+   "end_ms": 19480,
+   "text": "في"
+  },
+  {
+   "idx": 21,
+   "start_ms": 19480,
+   "end_ms": 19840,
+   "text": "نظري،"
+  },
+  {
+   "idx": 22,
+   "start_ms": 20760,
+   "end_ms": 20800,
+   "text": "وقد"
+  },
+  {
+   "idx": 23,
+   "start_ms": 21080,
+   "end_ms": 21440,
+   "text": "اختلف"
+  },
+  {
+   "idx": 24,
+   "start_ms": 21720,
+   "end_ms": 22080,
+   "text": "العلماء"
+  },
+  {
+   "idx": 25,
+   "start_ms": 22360,
+   "end_ms": 22520,
+   "text": "في"
+  },
+  {
+   "idx": 26,
+   "start_ms": 22520,
+   "end_ms": 23160,
+   "text": "تعريف"
+  },
+  {
+   "idx": 27,
+   "start_ms": 23160,
+   "end_ms": 23520,
+   "text": "المحبة"
+  },
+  {
+   "idx": 28,
+   "start_ms": 23960,
+   "end_ms": 24000,
+   "text": "إلى"
+  },
+  {
+   "idx": 29,
+   "start_ms": 24280,
+   "end_ms": 24480,
+   "text": "أكثر"
+  },
+  {
+   "idx": 30,
+   "start_ms": 24760,
+   "end_ms": 24800,
+   "text": "من"
+  },
+  {
+   "idx": 31,
+   "start_ms": 25080,
+   "end_ms": 25600,
+   "text": "30"
+  },
+  {
+   "idx": 32,
+   "start_ms": 25880,
+   "end_ms": 26240,
+   "text": "قولا،"
+  },
+  {
+   "idx": 33,
+   "start_ms": 27640,
+   "end_ms": 28160,
+   "text": "قرأتها"
+  },
+  {
+   "idx": 34,
+   "start_ms": 28960,
+   "end_ms": 29440,
+   "text": "وجمعت"
+  },
+  {
+   "idx": 35,
+   "start_ms": 29640,
+   "end_ms": 29680,
+   "text": "هذا."
+  }
+ ]
+}

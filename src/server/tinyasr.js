@@ -146,8 +146,13 @@ async function transcribe(input, opts = {}) {
  * sentences. Reassemble them into sentence-aligned sync_segments without ever
  * changing the word sequence (C1/C2 invariants: verbatim, order-preserving).
  * ------------------------------------------------------------------------- */
-const REASSEMBLE_DEFAULTS = { gapMs: 1500, maxMs: 15000, maxWords: 30 };
+/* Calibrated on a 90 s real Arabic lecture probe (104 word-level pieces):
+ * TinyASR already emits [.؟!] at true sentence ends; intra-sentence pauses reach
+ * 2.04 s, so a 1.5 s gap threshold split every clause. 3 s is a genuine pause.
+ * Length caps only guard run-on speech and prefer a clause [،:] boundary. */
+const REASSEMBLE_DEFAULTS = { gapMs: 3000, maxMs: 30000, maxWords: 60, minSoftWords: 8 };
 const SENTENCE_END = /[.؟!]$/;
+const CLAUSE_END = /[،:]$/;
 const PUNCT_PREFIX = /[،.؟!؛:]/;
 
 function cleanPieceText(text) {
@@ -162,17 +167,28 @@ function groupEndMs(group) {
   return group.reduce((max, p) => Math.max(max, p.end_ms), group[0].start_ms);
 }
 
+/** Split an over-long group at its last [،:] clause boundary (never mid-clause). */
+function splitAtClause(group, minWords) {
+  for (let i = group.length - 1; i >= 1; i--) {
+    if (CLAUSE_END.test(cleanPieceText(group[i - 1].text))
+      && groupWordCount(group.slice(0, i)) >= minWords) {
+      return [group.slice(0, i), group.slice(i)];
+    }
+  }
+  return [group, []];
+}
+
 /**
  * Group timed word/piece objects into sentence spans (no text rewriting).
- * Splits before adding the next piece when the previous piece ends with [.؟!],
- * the gap to the next piece is >= gapMs, the current span is >= maxMs, the
- * current word count is >= maxWords, or adding the next piece would exceed maxWords.
+ * Primary boundary: piece ending in [.؟!]. Fallback: pause >= gapMs.
+ * Run-on guard: maxMs/maxWords, splitting at the last [،:] clause boundary
+ * so clauses stay intact. Word order is never changed.
  * @param {Array<{start:number,end:number,text:string}>} pieces (seconds)
- * @param {{gapMs?:number,maxMs?:number,maxWords?:number}} opts
+ * @param {{gapMs?:number,maxMs?:number,maxWords?:number,minSoftWords?:number}} opts
  * @returns {Array<Array<{start_ms:number,end_ms:number,text:string}>>}
  */
 function groupPieces(pieces, opts = {}) {
-  const { gapMs, maxMs, maxWords } = { ...REASSEMBLE_DEFAULTS, ...opts };
+  const { gapMs, maxMs, maxWords, minSoftWords } = { ...REASSEMBLE_DEFAULTS, ...opts };
   const groups = [];
   let cur = [];
   for (const raw of pieces || []) {
@@ -191,12 +207,13 @@ function groupPieces(pieces, opts = {}) {
       const curEnd = groupEndMs(cur);
       const curWords = groupWordCount(cur);
       const nextWords = cleanPieceText(piece.text).split(/\s+/).filter(Boolean).length;
-      const split = SENTENCE_END.test(prev.text)
-        || (piece.start_ms - curEnd) >= gapMs
-        || (curEnd - cur[0].start_ms) >= maxMs
-        || curWords >= maxWords
-        || curWords + nextWords > maxWords;
-      if (split) { groups.push(cur); cur = []; }
+      if (SENTENCE_END.test(prev.text) || (piece.start_ms - curEnd) >= gapMs) {
+        groups.push(cur); cur = [];
+      } else if ((curEnd - cur[0].start_ms) >= maxMs || curWords >= maxWords || curWords + nextWords > maxWords) {
+        const [head, tail] = splitAtClause(cur, minSoftWords);
+        groups.push(head);
+        cur = tail;
+      }
     }
     cur.push(piece);
   }
@@ -225,6 +242,6 @@ function reassemblePieces(pieces, opts = {}) {
 }
 
 module.exports = {
-  loadModel, transcribe, reassemblePieces, groupPieces, formatGroup, REASSEMBLE_DEFAULTS,
+  loadModel, transcribe, reassemblePieces, groupPieces, formatGroup, splitAtClause, REASSEMBLE_DEFAULTS,
   WASM_PATH, ASR_PATH, VAD_PATH, PARA_PATH,
 };
