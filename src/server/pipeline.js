@@ -1,7 +1,7 @@
 'use strict';
 const fs = require('node:fs');
 const path = require('node:path');
-const { spawnSync } = require('node:child_process');
+const { spawn } = require('node:child_process');
 const { db, DATA_DIR, now, uid, getLecture, getTextState, rebuildSearchIndex,
   getSetting, setSetting } = require('./db');
 const { sha256Text } = require('./crypto');
@@ -9,28 +9,54 @@ const { writeSyncFiles } = require('./exporters');
 const nim = require('./nim');
 
 const ASR_WORKER = path.resolve(__dirname, '..', '..', 'scripts', 'asr-worker.js');
-/** Run ASR in a short-lived child so WASM memory (~120 MiB) is released after each job. */
-function runAsr(pcmPath) {
-  const r = spawnSync(process.execPath, ['--max-old-space-size=24', ASR_WORKER, pcmPath], {
-    encoding: 'utf8', maxBuffer: 32 * 1024 * 1024, timeout: 60 * 60 * 1000,
+
+/** Async child process: never block the Express event loop while ASR/ffmpeg run for minutes. */
+function runChild(cmd, args, { timeout = 30 * 60 * 1000, maxOutput = 32 * 1024 * 1024 } = {}) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(cmd, args, { stdio: ['ignore', 'pipe', 'pipe'] });
+    let stdout = '', stderr = '', size = 0, settled = false;
+    const timer = setTimeout(() => {
+      settled = true; child.kill('SIGKILL');
+      reject(new Error(`${path.basename(cmd)} timed out`));
+    }, timeout);
+    const collect = (chunk, isErr) => {
+      size += chunk.length;
+      if (size > maxOutput && !settled) {
+        settled = true; clearTimeout(timer); child.kill('SIGKILL');
+        reject(new Error(`${path.basename(cmd)} output too large`));
+        return;
+      }
+      if (isErr) stderr += chunk.toString(); else stdout += chunk.toString();
+    };
+    child.stdout.on('data', c => collect(c, false));
+    child.stderr.on('data', c => collect(c, true));
+    child.on('error', e => { if (!settled) { settled = true; clearTimeout(timer); reject(e); } });
+    child.on('close', status => {
+      if (settled) return;
+      settled = true; clearTimeout(timer);
+      if (status === 0) resolve({ stdout, stderr });
+      else reject(new Error(`${path.basename(cmd)} failed: ${stderr.slice(-500)}`));
+    });
   });
-  if (r.status !== 0) throw new Error(`tinyasr worker failed: ${(r.stderr || '').slice(-500)}`);
+}
+/** Run ASR in a short-lived child so WASM memory (~120 MiB) is released after each job. */
+async function runAsr(pcmPath) {
+  const r = await runChild(process.execPath, ['--max-old-space-size=24', ASR_WORKER, pcmPath],
+    { timeout: 60 * 60 * 1000 });
   return JSON.parse(r.stdout);
 }
-
-function runFfmpeg(args) {
-  const r = spawnSync('ffmpeg', ['-y', '-v', 'error', ...args], { encoding: 'utf8', timeout: 30 * 60 * 1000 });
-  if (r.status !== 0) throw new Error(`ffmpeg failed: ${r.stderr?.slice(-500)}`);
+async function runFfmpeg(args) { await runChild('ffmpeg', ['-y', '-v', 'error', ...args]); }
+async function ffprobeDuration(file) {
+  try {
+    const r = await runChild('ffprobe', ['-v', 'error', '-show_entries', 'format=duration',
+      '-of', 'default=nw=1:nk=1', file]);
+    return Number(r.stdout.trim()) || 0;
+  } catch { return 0; }
 }
-function ffprobeDuration(file) {
-  const r = spawnSync('ffprobe', ['-v', 'error', '-show_entries', 'format=duration',
-    '-of', 'default=nw=1:nk=1', file], { encoding: 'utf8' });
-  return Number(r.stdout?.trim()) || 0;
-}
-function detectSilence(audioPath, minDur = 1.5) {
-  const r = spawnSync('ffmpeg', ['-v', 'info', '-i', audioPath,
-    '-af', `silencedetect=noise=-38dB:d=${minDur}`, '-f', 'null', '-'], { encoding: 'utf8', timeout: 30 * 60 * 1000 });
-  const out = (r.stderr || '') + (r.stdout || '');
+async function detectSilence(audioPath, minDur = 1.5) {
+  const r = await runChild('ffmpeg', ['-v', 'info', '-i', audioPath,
+    '-af', `silencedetect=noise=-38dB:d=${minDur}`, '-f', 'null', '-']);
+  const out = r.stderr + r.stdout;
   const gaps = [];
   let start = null;
   for (const line of out.split('\n')) {
@@ -63,17 +89,17 @@ async function processLecture(lectureId, opts = {}) {
   const pcmPath = path.join(mediaDir, '_decode.f32');
   try {
     setJob(jobId, 'running', 0.05, 'probe');
-    const duration = ffprobeDuration(lec.original_path);
+    const duration = await ffprobeDuration(lec.original_path);
     const audioPath = path.join(mediaDir, 'audio.opus');
     setJob(jobId, 'running', 0.15, 'extract audio');
-    runFfmpeg(['-i', lec.original_path, '-vn', '-c:a', 'libopus', '-b:a', '64k', '-ac', '1', audioPath]);
+    await runFfmpeg(['-i', lec.original_path, '-vn', '-c:a', 'libopus', '-b:a', '64k', '-ac', '1', audioPath]);
     setJob(jobId, 'running', 0.30, 'decode 16 kHz f32');
-    runFfmpeg(['-i', audioPath, '-f', 'f32le', '-ac', '1', '-ar', '16000', pcmPath]);
+    await runFfmpeg(['-i', audioPath, '-f', 'f32le', '-ac', '1', '-ar', '16000', pcmPath]);
     setJob(jobId, 'running', 0.38, 'detect silence');
-    const silence_gaps = detectSilence(audioPath);
+    const silence_gaps = await detectSilence(audioPath);
 
     setJob(jobId, 'running', 0.45, 'TinyASR ar');
-    const res = runAsr(pcmPath);
+    const res = await runAsr(pcmPath);
     const segments = res.segments.map((s, idx) => ({
       idx,
       start_ms: Math.max(0, Math.round(s.start * 1000)),
@@ -160,8 +186,8 @@ async function retranscribeRange(lectureId, startSec, endSec) {
   if (hasEnd) args.push('-t', String(Math.max(0.2, Number(endSec) - s)));
   args.push('-vn', '-f', 'f32le', '-ac', '1', '-ar', '16000', tmp);
   try {
-    runFfmpeg(args);
-    const res = runAsr(tmp);
+    await runFfmpeg(args);
+    const res = await runAsr(tmp);
     return res.segments.map(seg => ({
       start_ms: Math.round((s + seg.start) * 1000),
       end_ms: Math.round((s + seg.end) * 1000),
