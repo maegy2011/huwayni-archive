@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { BookOpen, Layers, StickyNote, Upload, Settings as SettingsIcon, Plus, Sun, Moon, Search, PanelLeftClose, PanelLeftOpen, Download } from 'lucide-react';
+import { BookOpen, Layers, StickyNote, Upload, Settings as SettingsIcon, Plus, Sun, Moon, Search, PanelLeftClose, PanelLeftOpen, Download, Eye, EyeOff } from 'lucide-react';
 import { get, patch, post, url } from './api';
 import Library from './screens/Library';
 import Lecture from './screens/Lecture';
@@ -39,6 +39,9 @@ export default function App() {
   const [dirty, setDirty] = useState(0);
   const [locked, setLocked] = useState(false);
   const [lockPass, setLockPass] = useState('');
+  const [lockSubmitting, setLockSubmitting] = useState(false);
+  const [lockError, setLockError] = useState('');
+  const [showLockPass, setShowLockPass] = useState(false);
 
 
   const notify = useCallback((msg) => { setToast(msg); setTimeout(() => setToast(''), 4200); }, []);
@@ -46,7 +49,7 @@ export default function App() {
   const go = (screen) => setRoute({ screen, id: null, sec: null });
 
   useEffect(() => {
-    get('/api/health').then(h => setLocked(!!h.locked)).catch(() => {});
+    get('/api/health').then(h => setLocked(!!(h.locked && !h.authenticated))).catch(() => {});
     get('/api/settings').then(s => { if (s.theme && Object.keys(s.theme).length) setTheme(t => ({ ...t, ...s.theme })); }).catch(() => {});
   }, []);
   useEffect(() => {
@@ -76,20 +79,42 @@ export default function App() {
   const toggleMode = () => setTheme(t => ({ ...t, mode: t.mode === 'dark' ? 'light' : 'dark' }));
   const inLecture = route.screen === 'lecture';
 
+  const verifyLock = async (e) => {
+    e.preventDefault();
+    if (lockSubmitting) return;
+    setLockSubmitting(true);
+    setLockError('');
+    try {
+      const r = await post('/api/lock/verify', { passphrase: lockPass });
+      if (r?.ok) { setLocked(false); setLockPass(''); setShowLockPass(false); }
+      else setLockError(r?.error || 'كلمة المرور غير صحيحة');
+    } catch (err) { setLockError(err.message || 'تعذّر التحقق من كلمة المرور'); }
+    finally { setLockSubmitting(false); }
+  };
+
   if (locked) return (
     <div className="page lock-screen" style={{ display: 'grid', placeItems: 'center', alignContent: 'center', minHeight: 'calc(100dvh - env(safe-area-inset-top,0px) - env(safe-area-inset-bottom,0px))', paddingBlockEnd: 'var(--space-4)' }}>
-      <style>{`@media(max-width:1023.98px){.lock-screen .card{box-shadow:var(--m-folio-shadow)}.lock-screen .brand{font-family:var(--font-read);font-weight:700;line-height:1.45}.lock-screen .btn.primary{box-shadow:inset 0 1px 0 color-mix(in oklch,var(--brass) 26%,transparent)}}`}</style>
-      <form className="card" style={{ width: '100%', maxWidth: 380 }} onSubmit={async e => {
-        e.preventDefault();
-        try {
-          const r = await post('/api/lock/verify', { passphrase: lockPass });
-          if (r.ok) { setLocked(false); setLockPass(''); } else notify('كلمة المرور غير صحيحة');
-        } catch (e) { notify(e.message || 'تعذّر التحقق من كلمة المرور'); }
-      }}>
+      <style>{`@media(max-width:1023.98px){.lock-screen .card{box-shadow:var(--m-folio-shadow);border-block-start:1px solid var(--m-brass-line)}.lock-screen .brand{font-family:var(--font-read);font-weight:700;line-height:1.45}.lock-screen .btn.primary{box-shadow:inset 0 1px 0 color-mix(in oklch,var(--brass) 26%,transparent)}.lock-screen input:focus-visible{outline:2px solid var(--olive);outline-offset:2px}}`}</style>
+      <form className="card m-folio" style={{ width: '100%', maxWidth: 380, padding: 'var(--space-5)' }} onSubmit={verifyLock}>
         <div className="brand" style={{ marginBlockEnd: 16, whiteSpace: 'normal', fontSize: 'var(--text-md)', lineHeight: 1.45 }}><BrandLogo /> أرشيف الشيخ أبو إسحاق الحويني – رحمه الله</div>
-        <div className="field"><label>كلمة المرور المحلية</label>
-          <input type="password" autoFocus value={lockPass} onChange={e => setLockPass(e.target.value)} /></div>
-        <button className="btn primary" style={{ width: '100%' }} type="submit">دخول</button>
+        <div className="field"><label htmlFor="lock-passphrase">كلمة المرور المحلية</label>
+          <div className="row" style={{ gap: 'var(--space-1)' }}>
+            <input id="lock-passphrase" type={showLockPass ? 'text' : 'password'} autoFocus autoComplete="current-password"
+              value={lockPass} disabled={lockSubmitting} aria-invalid={!!lockError}
+              aria-describedby={lockError ? 'lock-error' : undefined}
+              onChange={e => { setLockPass(e.target.value); if (lockError) setLockError(''); }} />
+            <button className="icon-btn" type="button" onClick={() => setShowLockPass(v => !v)}
+              aria-label={showLockPass ? 'إخفاء كلمة المرور' : 'إظهار كلمة المرور'}
+              title={showLockPass ? 'إخفاء كلمة المرور' : 'إظهار كلمة المرور'}>
+              {showLockPass ? <EyeOff size={18} aria-hidden="true" /> : <Eye size={18} aria-hidden="true" />}
+            </button>
+          </div>
+        </div>
+        {lockError && <p id="lock-error" className="small" role="alert" aria-live="assertive"
+          style={{ color: 'var(--destructive)', marginBlockEnd: 'var(--space-3)' }}>{lockError}</p>}
+        <button className="btn primary" style={{ width: '100%' }} type="submit" disabled={lockSubmitting} aria-busy={lockSubmitting}>
+          {lockSubmitting ? 'جارٍ التحقق…' : 'دخول'}
+        </button>
       </form>
     </div>
   );

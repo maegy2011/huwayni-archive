@@ -128,6 +128,11 @@ export default function PlayerDeck({ lecture, notes = [], onTime, onNoteCreated,
   const saveTick = useRef(0);
   const loopsDone = useRef(0);
   const lastPos = useRef(pos);
+  /* Capture the initial position once per lecture id; never re-seek on renders or prefs changes. */
+  const initialSeekRef = useRef({ lectureId: null, target: 0, done: false });
+  if (initialSeekRef.current.lectureId !== lecture.id) {
+    initialSeekRef.current = { lectureId: lecture.id, target: Number(activeSec) || 0, done: false };
+  }
 
   const duration = lecture.duration_sec || 0;
   const gaps = useMemo(() => (lecture.silence_gaps || []).filter(g => g.end - g.start >= skipSec), [lecture.silence_gaps, skipSec]);
@@ -143,6 +148,23 @@ export default function PlayerDeck({ lecture, notes = [], onTime, onNoteCreated,
       playback_prefs: { speed, skip_silence: skipSec, listen_only: listenOnly, loop_mode: loopMode, repeat_n: repeatN, auto_follow: autoFollow, ...extra },
     }).catch(() => {});
   }, [lecture.id, speed, skipSec, listenOnly, loopMode, repeatN, autoFollow]);
+
+  const applyInitialSeek = useCallback(() => {
+    const st = initialSeekRef.current;
+    if (st.done || st.lectureId !== lecture.id) return;
+    const m = mediaRef.current;
+    if (!m) return;
+    const target = st.target;
+    const max = Number.isFinite(m.duration) && m.duration > 0 ? m.duration : (duration || Infinity);
+    const t = Math.min(max, Math.max(0, target));
+    if (t > 0) {
+      try { m.currentTime = t; } catch { return; }
+      setPos(t); lastPos.current = t; onTime?.(t);
+    }
+    st.done = true;
+  }, [lecture.id, duration, onTime]);
+
+  useEffect(() => { applyInitialSeek(); }, [src, applyInitialSeek]);
 
   const seek = useCallback((sec) => {
     const m = mediaRef.current; if (!m) return;
@@ -183,6 +205,8 @@ export default function PlayerDeck({ lecture, notes = [], onTime, onNoteCreated,
 
   useEffect(() => {
     const onKey = (e) => {
+      if (!(e.target instanceof Element)) return;
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
       if (e.target.closest('input,textarea,[contenteditable]')) return;
       if (e.key.toLowerCase() === 'n') { e.preventDefault(); toggleRecord(); }
       if (e.key === 'Escape' && recording) setRecording(null);
@@ -229,7 +253,10 @@ export default function PlayerDeck({ lecture, notes = [], onTime, onNoteCreated,
     m.playbackRate = speed;
   }, [speed, src]);
 
-  useEffect(() => () => persist(lastPos.current), [persist]);
+  /* Persist on unmount only, using the latest prefs/position via a ref. */
+  const persistRef = useRef(persist);
+  persistRef.current = persist;
+  useEffect(() => () => persistRef.current(lastPos.current), []);
 
   return (
     <div className="player lec-player">
@@ -252,10 +279,12 @@ export default function PlayerDeck({ lecture, notes = [], onTime, onNoteCreated,
         {src ? (
           canVideo && !listenOnly
             ? <video ref={mediaRef} src={src} controls={false} playsInline preload="metadata"
+                onLoadedMetadata={applyInitialSeek} onCanPlay={applyInitialSeek}
                 onTimeUpdate={onTick} onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)}
                 onEnded={() => setPlaying(false)} onClick={() => playing ? pause() : play()} />
             : <div className="lec-audio-deck">
                 <audio ref={mediaRef} src={src} controls={false} preload="metadata"
+                  onLoadedMetadata={applyInitialSeek} onCanPlay={applyInitialSeek}
                   onTimeUpdate={onTick} onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)}
                   onEnded={() => setPlaying(false)} />
                 <span className="lec-audio-icon" aria-hidden="true"><Volume2 size={20} /></span>
@@ -309,7 +338,7 @@ export default function PlayerDeck({ lecture, notes = [], onTime, onNoteCreated,
             {recording ? `إيقاف الملاحظة · ${shortTime(lastPos.current - recording.start)}` : 'ابدأ ملاحظة'}
           </button>
           <span className="lec-shortcut">اختصار <kbd className="lec-kbd">N</kbd></span>
-          <button className={`chip ${ab ? 'active' : ''}`} onClick={() => setAb(ab ? null : { start: pos, end: Math.min(duration, pos + 30) })}>
+          <button className={`chip ${ab ? 'active' : ''}`} onClick={() => setAb(ab ? null : { start: pos, end: duration > 0 ? Math.min(duration, pos + 30) : pos + 30 })}>
             <Scissors size={13} /> {ab ? `A→B ${shortTime(ab.start)}–${shortTime(ab.end)}` : 'تكرار A→B'}
           </button>
           <select className="chip" aria-label="وضع تشغيل الملاحظة" value={loopMode}

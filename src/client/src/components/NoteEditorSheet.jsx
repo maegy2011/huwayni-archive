@@ -1,6 +1,7 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { X, Sparkles, Save } from 'lucide-react';
 import { post, patch } from '../api';
+import { useSheetFocusTrap } from './Sheets';
 
 export default function NoteEditorSheet({ draft, lectureId, onClose, onSaved, onToast }) {
   const isNew = !draft.id;
@@ -11,10 +12,13 @@ export default function NoteEditorSheet({ draft, lectureId, onClose, onSaved, on
   });
   const [id, setId] = useState(draft.id || null);
   const [busy, setBusy] = useState(false);
+  const sheetRef = useRef(null);
+  useSheetFocusTrap(sheetRef, onClose, busy);
   const set = (k, v) => setForm(f => ({ ...f, [k]: v }));
   const parseTags = s => s.split(/[،,]/).map(x => x.trim()).filter(Boolean);
 
   const save = async () => {
+    if (busy) return;
     setBusy(true);
     try {
       const body = { ...form, tags: parseTags(form.tags), lecture_id: lectureId };
@@ -40,7 +44,7 @@ export default function NoteEditorSheet({ draft, lectureId, onClose, onSaved, on
 
   return (
     <div className="sheet-backdrop" onClick={e => e.target === e.currentTarget && !busy && onClose?.()}>
-      <div className="sheet" role="dialog" aria-modal="true" aria-label="ملاحظة زمنية">
+      <div className="sheet" ref={sheetRef} role="dialog" aria-modal="true" aria-label="ملاحظة زمنية">
         <div className="sheet-head"><h2>{isNew ? 'ملاحظة جديدة' : 'تعديل الملاحظة'}</h2>
           <button className="icon-btn" onClick={onClose} disabled={busy} aria-label="إغلاق"><X size={18} /></button></div>
         <div className="sheet-body">

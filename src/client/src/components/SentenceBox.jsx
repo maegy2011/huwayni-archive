@@ -10,13 +10,13 @@ const SENTENCE_CSS = `
   --lec-roll-margin:calc(var(--space-12) + var(--space-8));
   --lec-paper:color-mix(in oklch,var(--paper-1) 66%,oklch(0.30 0.055 68));
   --lec-ink:oklch(0.94 0.022 84);
-  --lec-soft:color-mix(in oklch,var(--lec-ink) 58%,var(--lec-paper));
+  --lec-soft:color-mix(in oklch,var(--lec-ink) 78%,var(--lec-paper));
   --lec-rule:color-mix(in oklch,var(--brass) 12%,transparent);
 }
 :root[data-theme="light"]{
   --lec-paper:color-mix(in oklch,var(--paper-1) 74%,oklch(0.93 0.05 86));
   --lec-ink:color-mix(in oklch,var(--ink-1) 94%,oklch(0.28 0.05 62));
-  --lec-soft:color-mix(in oklch,var(--lec-ink) 60%,var(--lec-paper));
+  --lec-soft:color-mix(in oklch,var(--lec-ink) 78%,var(--lec-paper));
 }
 .lec-sentence{--lec-touch:calc(var(--space-10) + var(--space-1));display:flex;flex-direction:column;gap:var(--space-2);
   width:100%;max-width:var(--measure);margin-inline:auto;padding:var(--space-3) var(--space-4);
@@ -61,7 +61,7 @@ const SENTENCE_CSS = `
 .lec-roll-peek{flex:0 0 var(--lec-roll-step);height:var(--lec-roll-step);overflow:hidden;
   padding-inline:var(--space-3);font-family:var(--font-read);font-size:var(--reader-size);
   line-height:var(--lec-roll-step);color:var(--lec-soft);white-space:nowrap;text-align:start;
-  text-overflow:ellipsis;opacity:.55;user-select:none}
+  text-overflow:ellipsis;opacity:.72;user-select:none}
 .lec-roll-peek.top{-webkit-mask-image:linear-gradient(to bottom,transparent,#000 92%);
   mask-image:linear-gradient(to bottom,transparent,#000 92%)}
 .lec-roll-peek.bottom{-webkit-mask-image:linear-gradient(to bottom,#000 8%,transparent);
@@ -151,12 +151,6 @@ export default function SentenceBox({ segments = [], activeSec = 0, onSeek, onOp
   }, [sorted, activeSec]);
 
   const ms = (Number.isFinite(+activeSec) ? +activeSec : 0) * 1000;
-  const prevIdx = activeIdx > 0
-    ? activeIdx - 1
-    : activeIdx === -1 ? sorted.reduce((acc, s, i) => s.start_ms < ms ? i : acc, -1) : -1;
-  const nextIdx = activeIdx >= 0
-    ? (activeIdx + 1 < sorted.length ? activeIdx + 1 : -1)
-    : sorted.findIndex(s => s.start_ms > ms);
 
   const [freezeIdx, setFreezeIdx] = useState(null);
   const [view, setView] = useState(null); // { from, to, animating }
@@ -168,6 +162,16 @@ export default function SentenceBox({ segments = [], activeSec = 0, onSeek, onOp
 
   const focusIdx = autoFollow ? activeIdx : (freezeIdx != null && sorted[freezeIdx] ? freezeIdx : activeIdx);
   const anchorIdx = autoFollow ? activeIdx : (focusIdx != null && sorted[focusIdx] ? focusIdx : activeIdx);
+
+  /* Prev/next follow the displayed sentence when auto-follow is OFF, not the audio position. */
+  const navIdx = autoFollow ? activeIdx : anchorIdx;
+  const navMs = !autoFollow && navIdx >= 0 && sorted[navIdx] ? sorted[navIdx].start_ms : ms;
+  const prevIdx = navIdx > 0
+    ? navIdx - 1
+    : navIdx === -1 ? sorted.reduce((acc, s, i) => s.start_ms < navMs ? i : acc, -1) : -1;
+  const nextIdx = navIdx >= 0
+    ? (navIdx + 1 < sorted.length ? navIdx + 1 : -1)
+    : sorted.findIndex(s => s.start_ms > navMs);
 
   useEffect(() => {
     if (autoFollow) { setFreezeIdx(null); forceSnapRef.current = true; }

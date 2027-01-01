@@ -86,7 +86,8 @@ export function filterJobs(jobs = [], { status = 'all', kind = 'all', q = '', so
     }
     return true;
   });
-  if (sort === 'oldest') out.sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)));
+  if (sort === 'newest') out.sort((a, b) => String(b.created_at || '').localeCompare(String(a.created_at || '')));
+  else if (sort === 'oldest') out.sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)));
   else if (sort === 'progress') out.sort((a, b) => (b.progress || 0) - (a.progress || 0));
   else if (sort === 'title') out.sort((a, b) => normAr(a.lecture_title).localeCompare(normAr(b.lecture_title), 'ar'));
   else out = orderQueue(out);

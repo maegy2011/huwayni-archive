@@ -26,7 +26,8 @@ function keyStatus() {
 async function fetchModels() {
   const r = await fetch(`${NIM_BASE}/models`, { signal: AbortSignal.timeout(15000) });
   if (!r.ok) throw new Error(`NIM /models HTTP ${r.status}`);
-  const data = await r.json();
+  let data;
+  try { data = await r.json(); } catch { throw new Error('invalid response from NIM'); }
   const models = (data.data || []).map(m => m.id).sort();
   setSetting('nim_models_cache', JSON.stringify({ fetched_at: Date.now(), models }));
   return { models, fetched_at: Date.now(), source: 'live' };
@@ -39,8 +40,9 @@ async function getModels(refresh = false) {
   }
   try { return await fetchModels(); }
   catch (err) {
-    if (cache) return { ...JSON.parse(cache), source: 'stale', error: err.message };
-    throw err;
+    const safe = safeError(err);
+    if (cache) return { ...JSON.parse(cache), source: 'stale', error: safe };
+    throw new Error(safe);
   }
 }
 
@@ -60,10 +62,23 @@ async function chat(apiKey, model, system, user, opts = {}) {
     }),
     signal: AbortSignal.timeout(opts.timeoutMs ?? 45000),
   });
+  /* Never echo raw upstream response bodies to clients (may contain keys, HTML, or prompts). */
   const text = await r.text();
-  if (!r.ok) throw new Error(`NIM HTTP ${r.status}: ${text.slice(0, 300)}`);
-  const json = JSON.parse(text);
+  if (!r.ok) throw new Error(`NIM HTTP ${r.status}`);
+  let json;
+  try { json = JSON.parse(text); } catch { throw new Error('invalid response from NIM'); }
   return { content: (json.choices?.[0]?.message?.content || '').trim(), latency_ms: Date.now() - started, model };
+}
+
+/** Only known-safe, local error messages may reach HTTP clients. */
+function safeError(err) {
+  const msg = String(err?.message || err || 'upstream AI service error');
+  if (/^NIM (\/models )?HTTP \d{3}$/.test(msg) ||
+      msg === 'NIM API key is not configured' ||
+      msg === 'NIM model is not selected' ||
+      msg === 'invalid response from NIM' ||
+      /timeout|aborted|fetch failed|network/i.test(err?.name || '')) return msg;
+  return 'upstream AI service error';
 }
 
 /** Real auth + model probe. /v1/models returns 200 even without a key, so we must use chat completions. */
@@ -72,7 +87,7 @@ async function testConnection(apiKey = getStoredKey(), model = getStoredModel())
     const res = await chat(apiKey, model, 'Reply with exactly one word: ok', 'ping', { max_tokens: 8, timeoutMs: 20000 });
     return { ok: true, model: res.model, latency_ms: res.latency_ms, reply: res.content };
   } catch (err) {
-    return { ok: false, model, error: err.message };
+    return { ok: false, model, error: safeError(err) };
   }
 }
 
@@ -111,5 +126,5 @@ async function suggestMetadata({ filename = '', title = '', text = '', kind = 'l
 
 module.exports = {
   getStoredKey, setStoredKey, getStoredModel, setStoredModel, keyStatus,
-  fetchModels, getModels, chat, testConnection, suggestFormat, suggestMetadata,
+  fetchModels, getModels, chat, testConnection, suggestFormat, suggestMetadata, safeError,
 };

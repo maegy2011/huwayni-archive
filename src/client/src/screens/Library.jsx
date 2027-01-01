@@ -232,8 +232,8 @@ export default function Library({ onOpen, refreshKey, onToast, onDirty }) {
   }, [onToast]);
 
   useEffect(() => { load(); }, [load, refreshKey]);
-  /* Live status on cards while any lecture is queued or transcribing. */
-  const hasActive = lectures.some(l => l.transcript_status === 'queued' || l.transcript_status === 'transcribing');
+  /* Live status on cards while any lecture is queued, transcribing or paused. */
+  const hasActive = lectures.some(l => ['queued', 'transcribing', 'paused'].includes(l.transcript_status));
   useEffect(() => {
     if (!hasActive) return;
     const t = setInterval(async () => {

@@ -12,8 +12,40 @@ const { sha256File, sha256Text } = require('./crypto');
 
 const EXPORTS_DIR = path.join(DATA_DIR, 'exports');
 const BACKUPS_DIR = path.join(DATA_DIR, 'backups');
+const DATA_REAL = fs.realpathSync(DATA_DIR);
+const MAX_ZIP_ENTRY_BYTES = 512 * 1024 * 1024;
+const MAX_ZIP_TOTAL_BYTES = 4 * 1024 * 1024 * 1024;
+const MAX_MANIFEST_BYTES = 8 * 1024 * 1024;
 fs.mkdirSync(EXPORTS_DIR, { recursive: true });
 fs.mkdirSync(BACKUPS_DIR, { recursive: true });
+
+/** Resolve a manifest-relative path strictly inside DATA_DIR (zip-slip guard). */
+function resolveArchiveRel(rel) {
+  if (typeof rel !== 'string' || !rel || rel.includes('\0')) throw new Error('unsafe archive path');
+  const normalized = rel.replace(/\\/g, '/');
+  if (normalized.startsWith('/') || /^[A-Za-z]:/.test(normalized) ||
+      normalized.split('/').some(p => p === '..')) throw new Error('unsafe archive path');
+  const abs = path.resolve(DATA_DIR, normalized);
+  const relOut = path.relative(DATA_REAL, abs);
+  if (relOut === '' || relOut === '..' || relOut.startsWith('..' + path.sep) || path.isAbsolute(relOut))
+    throw new Error('unsafe archive path');
+  return abs;
+}
+
+/** Never write through an existing symlink (including symlinked ancestor directories). */
+function assertNoSymlinkEscape(abs) {
+  let cur = abs;
+  while (true) {
+    try { if (fs.lstatSync(cur).isSymbolicLink()) throw new Error('unsafe archive path (symlink)'); }
+    catch (e) { if (e.code !== 'ENOENT') throw e; }
+    const parent = path.dirname(cur);
+    if (parent === cur) break;
+    cur = parent;
+  }
+}
+function isSymlinkEntry(entry) {
+  return (((entry.externalFileAttributes >>> 16) & 0o170000) === 0o120000);
+}
 
 function toSrtTime(ms) {
   const h = Math.floor(ms / 3600000), m = Math.floor((ms % 3600000) / 60000),
@@ -352,25 +384,31 @@ async function exportArchiveZip(outPath) {
   return { outPath, manifest };
 }
 
-/** Streaming import with per-entry SHA-256 verification, safety backup, and merge/replace mode. */
+/** Streaming import with path containment, zip-bomb caps, SHA-256 verification, safety backup, and merge/replace mode. */
 async function importArchiveZip(zipPath, mode = 'merge') {
   const yauzl = require('yauzl');
   const crypto = require('node:crypto');
   const openZip = () => new Promise((resolve, reject) =>
     yauzl.open(zipPath, { lazyEntries: true, autoClose: true }, (e, z) => e ? reject(e) : resolve(z)));
-  const extractEntry = (zip, entry, outPath) => new Promise((resolve, reject) => {
+  const extractEntry = (zip, entry, outPath, maxBytes) => new Promise((resolve, reject) => {
     zip.openReadStream(entry, (e, stream) => {
       if (e) return reject(e);
       const h = crypto.createHash('sha256');
       if (outPath) fs.mkdirSync(path.dirname(outPath), { recursive: true });
       const out = outPath ? fs.createWriteStream(outPath) : null;
-      stream.on('data', c => { h.update(c); });
+      let size = 0;
+      const fail = (err) => { stream.destroy(); if (out) out.destroy(); reject(err); };
+      stream.on('data', c => {
+        h.update(c);
+        size += c.length;
+        if (size > maxBytes) fail(new Error('archive entry exceeds size cap'));
+      });
       if (out) {
         stream.pipe(out);
         out.on('error', reject);
-        out.on('finish', () => resolve({ sha256: h.digest('hex'), size: entry.uncompressedSize }));
+        out.on('finish', () => resolve({ sha256: h.digest('hex'), size }));
       } else {
-        stream.on('end', () => resolve({ sha256: h.digest('hex'), size: entry.uncompressedSize }));
+        stream.on('end', () => resolve({ sha256: h.digest('hex'), size }));
       }
       stream.on('error', reject);
     });
@@ -381,11 +419,19 @@ async function importArchiveZip(zipPath, mode = 'merge') {
     return await new Promise((resolve, reject) => {
       let found = null;
       zip.on('entry', (entry) => {
+        if (isSymlinkEntry(entry)) { zip.close(); return reject(new Error('symlink entries are not allowed')); }
         if (entry.fileName === 'manifest.json') {
+          if (entry.uncompressedSize > MAX_MANIFEST_BYTES) { zip.close(); return reject(new Error('manifest too large')); }
           zip.openReadStream(entry, (e, s) => {
             if (e) return reject(e);
-            const chunks = []; s.on('data', c => chunks.push(c));
-            s.on('end', () => { found = JSON.parse(Buffer.concat(chunks).toString('utf8')); zip.close(); resolve(found); });
+            let size = 0;
+            const chunks = [];
+            s.on('data', c => { size += c.length; if (size > MAX_MANIFEST_BYTES) s.destroy(new Error('manifest too large')); else chunks.push(c); });
+            s.on('error', reject);
+            s.on('end', () => {
+              try { found = JSON.parse(Buffer.concat(chunks).toString('utf8')); zip.close(); resolve(found); }
+              catch { zip.close(); reject(new Error('invalid manifest.json')); }
+            });
           });
         } else zip.readEntry();
       });
@@ -396,16 +442,34 @@ async function importArchiveZip(zipPath, mode = 'merge') {
   })();
   if (manifest.app !== 'huwayni-archive') throw new Error('unrecognized archive');
 
-  /* Verify every entry's checksum and size before touching the live archive */
-  const expected = new Map((manifest.files || []).map(f => [f.path, f]));
+  /* Validate EVERY manifest path and declared size BEFORE any extraction, backup, or DB change. */
+  const expected = new Map();
+  let declaredTotal = 0;
+  for (const f of (Array.isArray(manifest.files) ? manifest.files : [])) {
+    const abs = resolveArchiveRel(f.path);
+    assertNoSymlinkEscape(abs);
+    if (!Number.isSafeInteger(f.size) || f.size < 0 || f.size > MAX_ZIP_ENTRY_BYTES)
+      throw new Error('archive entry exceeds size cap');
+    declaredTotal += f.size;
+    if (declaredTotal > MAX_ZIP_TOTAL_BYTES) throw new Error('archive exceeds total size cap');
+    expected.set(f.path, f);
+  }
+
+  /* Verify every entry's checksum and actual streamed size before touching the live archive */
   await new Promise((resolve, reject) => {
     openZip().then(zip => {
+      let totalUncompressed = 0;
       zip.on('entry', async (entry) => {
+        if (isSymlinkEntry(entry)) { zip.close(); return reject(new Error('symlink entries are not allowed')); }
         if (entry.fileName === 'manifest.json') return zip.readEntry();
         const exp = expected.get(entry.fileName);
         if (!exp) return zip.readEntry();
         try {
-          const { sha256, size } = await extractEntry(zip, entry, null);
+          if (entry.uncompressedSize > MAX_ZIP_ENTRY_BYTES ||
+              totalUncompressed + entry.uncompressedSize > MAX_ZIP_TOTAL_BYTES)
+            throw new Error('archive exceeds size cap');
+          totalUncompressed += entry.uncompressedSize;
+          const { sha256, size } = await extractEntry(zip, entry, null, Math.min(MAX_ZIP_ENTRY_BYTES, exp.size));
           if (sha256 !== exp.sha256 || size !== exp.size) throw new Error(`checksum mismatch: ${entry.fileName}`);
           zip.readEntry();
         } catch (e) { zip.close(); reject(e); }
@@ -429,14 +493,18 @@ async function importArchiveZip(zipPath, mode = 'merge') {
     db.exec('PRAGMA foreign_keys = ON;');
   }
 
-  /* Extract files to disk (streaming) */
+  /* Extract files to disk (streaming, containment-checked). archive.sqlite is staged as import.sqlite
+     so the live SQLite file is never overwritten underneath the open DB connection. */
   await new Promise((resolve, reject) => {
     openZip().then(zip => {
       zip.on('entry', async (entry) => {
         if (entry.fileName === 'manifest.json' || !expected.has(entry.fileName)) return zip.readEntry();
         try {
-          const abs = path.join(DATA_DIR, entry.fileName);
-          await extractEntry(zip, entry, abs);
+          if (isSymlinkEntry(entry)) throw new Error('symlink entries are not allowed');
+          const rel = entry.fileName === 'archive.sqlite' ? 'import.sqlite' : entry.fileName;
+          const abs = resolveArchiveRel(rel);
+          assertNoSymlinkEscape(abs);
+          await extractEntry(zip, entry, abs, MAX_ZIP_ENTRY_BYTES);
           zip.readEntry();
         } catch (e) { zip.close(); reject(e); }
       });
@@ -446,7 +514,7 @@ async function importArchiveZip(zipPath, mode = 'merge') {
     }).catch(reject);
   });
 
-  const tmpDb = path.join(DATA_DIR, 'import.sqlite');
+  const tmpDb = resolveArchiveRel('import.sqlite');
   if (fs.existsSync(tmpDb)) {
     const { DatabaseSync } = require('node:sqlite');
     const src = new DatabaseSync(tmpDb);
@@ -469,5 +537,5 @@ async function importArchiveZip(zipPath, mode = 'merge') {
 module.exports = {
   toHms, toHindiDigits, buildSyncDocument, buildSrt, buildVtt, writeSyncFiles,
   exportLecture, exportPdf, exportDocx, exportArchiveZip, importArchiveZip,
-  EXPORTS_DIR, BACKUPS_DIR,
+  resolveArchiveRel, EXPORTS_DIR, BACKUPS_DIR,
 };

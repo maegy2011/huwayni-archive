@@ -4,16 +4,38 @@ const fs = require('node:fs');
 const assert = require('node:assert/strict');
 const BASE = process.env.API_BASE || 'http://127.0.0.1:3780';
 const file = process.argv[2] || '/tmp/fatiha.mp3';
+let cookie = '';
 
-const j = async (url, opts) => {
-  const r = await fetch(BASE + url, opts);
+const j = async (url, opts = {}) => {
+  const headers = { ...(opts.headers || {}) };
+  if (cookie) headers.Cookie = cookie;
+  const r = await fetch(BASE + url, { ...opts, headers });
   const body = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(`${opts?.method || 'GET'} ${url} -> ${r.status}: ${JSON.stringify(body)}`);
   return body;
 };
+const f = async (url, opts = {}) => {
+  const headers = { ...(opts.headers || {}) };
+  if (cookie) headers.Cookie = cookie;
+  return fetch(BASE + url, { ...opts, headers });
+};
 
 (async () => {
   const health = await j('/api/health'); assert.equal(health.ok, true);
+  if (health.locked) {
+    const passphrase = process.env.TEST_PASSPHRASE || '';
+    if (!passphrase) throw new Error('archive is locked: set TEST_PASSPHRASE to authenticate');
+    const verify = await fetch(BASE + '/api/lock/verify', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ passphrase }),
+    });
+    const vb = await verify.json();
+    if (!vb.ok) throw new Error('lock verification failed');
+    const setCookie = verify.headers.get('set-cookie') || '';
+    cookie = (setCookie.match(/ha_session=([^;]*)/) || [])[0] || '';
+    if (!cookie) throw new Error('missing session cookie');
+    assert.equal((await j('/api/health')).authenticated, true);
+  }
   console.log('1. health ok');
 
   let lectureId = process.argv.find(a => a.startsWith('--lecture-id='))?.split('=')[1];
@@ -53,14 +75,14 @@ const j = async (url, opts) => {
   assert.ok(search.lectures.length > 0 || search.notes.length > 0);
   console.log('5. note + full-text search verified:', search.lectures.length, 'lecture hits,', search.notes.length, 'note hits');
 
-  const srt = await fetch(`${BASE}/api/lectures/${lec.id}/sync/srt`).then(r => r.text());
+  const srt = await f(`/api/lectures/${lec.id}/sync/srt`).then(r => r.text());
   assert.ok(srt.includes('-->'));
   const sync = await j(`/api/lectures/${lec.id}/sync/json`);
   assert.ok(sync.chapters.some(c => c.id === note.id));
   console.log('6. SRT + sync JSON (with note chapters) verified');
 
   for (const fmt of ['pdf', 'docx', 'json', 'srt']) {
-    const r = await fetch(`${BASE}/api/lectures/${lec.id}/export/${fmt}`);
+    const r = await f(`/api/lectures/${lec.id}/export/${fmt}`);
     assert.equal(r.status, 200, `export ${fmt}`);
     const bytes = (await r.arrayBuffer()).byteLength;
     assert.ok(bytes > 100, `export ${fmt} size`);
@@ -80,12 +102,12 @@ const j = async (url, opts) => {
   const { Readable } = require('node:stream');
   const { pipeline } = require('node:stream/promises');
   const zipPath = '/tmp/huwayni-api-test.zip';
-  const r = await fetch(`${BASE}/api/archive/export`);
+  const r = await f('/api/archive/export');
   assert.equal(r.status, 200);
   await pipeline(Readable.fromWeb(r.body), fs.createWriteStream(zipPath));
   const zipSize = fs.statSync(zipPath).size;
   assert.ok(zipSize > 1000);
-  const imp = await fetch(`${BASE}/api/archive/import?mode=merge`, {
+  const imp = await f('/api/archive/import?mode=merge', {
     method: 'POST', headers: { 'Content-Type': 'application/zip' },
     body: Readable.toWeb(fs.createReadStream(zipPath)), duplex: 'half',
   });

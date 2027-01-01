@@ -32,6 +32,9 @@ const INGEST_CSS = `
 .ing-chips .chip{flex:0 0 auto;min-height:var(--space-8)}
 .ing-search{flex:1 1 180px}.ing-kind{flex:0 1 140px}.ing-sort{flex:0 1 150px}
 .ing-row-actions{flex:0 0 auto}
+@media(min-width:641px) and (max-width:1023.98px){
+  .ing-chips .chip,.ing-row .btn{min-height:44px}
+}
 @media(max-width:640px){
   .ing-row{gap:var(--space-3);padding:var(--space-3)}
   .ing-row .btn,.ing-chips .chip{min-height:calc(var(--space-10) + var(--space-1))}
@@ -94,8 +97,12 @@ export default function Ingest({ onOpen, onToast, onDirty }) {
   const [sort, setSort] = useState('queue');
   const [search, setSearch] = useState('');
   const [deleteTarget, setDeleteTarget] = useState(null);
+  const [cancelTarget, setCancelTarget] = useState(null);
+  const [busyKey, setBusyKey] = useState('');
   const inputRef = useRef(null);
   const pausedRef = useRef(new Set());
+  const cancelledRef = useRef(new Set());
+  const busyKeyRef = useRef('');
   const workingRef = useRef(false);
   const itemsRef = useRef([]);
   itemsRef.current = items;
@@ -121,14 +128,22 @@ export default function Ingest({ onOpen, onToast, onDirty }) {
   const pump = useCallback(async (item) => {
     const f = item.file;
     let offset = item.received || 0;
-    while (offset < f.size && !pausedRef.current.has(item.key)) {
+    while (offset < f.size && !pausedRef.current.has(item.key) && !cancelledRef.current.has(item.key)) {
       const blob = f.slice(offset, Math.min(f.size, offset + CHUNK));
       const r = await api(`/api/uploads/${item.uploadId}/chunk?offset=${offset}`, { method: 'PUT', body: blob, raw: true });
-      offset = r.received;
+      if (cancelledRef.current.has(item.key)) return;
+      const next = Number(r?.received);
+      /* Monotonic progress: a stalled server response must not spin forever. */
+      if (!Number.isFinite(next) || next <= offset || next > f.size) {
+        throw new Error('توقّف الرفع: لم يتقدّم الخادم');
+      }
+      offset = next;
       updateItem(item.key, { received: offset });
     }
+    if (cancelledRef.current.has(item.key)) return;
     if (offset < f.size) { updateItem(item.key, { status: 'paused' }); return; }
     const done = await post(`/api/uploads/${item.uploadId}/complete`, {});
+    if (cancelledRef.current.has(item.key)) return;
     updateItem(item.key, { received: f.size, status: 'queued', lectureId: done.lectureId });
     onToast?.(`أُضيف للطابور: ${f.name}`);
     onDirty?.();
@@ -178,32 +193,51 @@ export default function Ingest({ onOpen, onToast, onDirty }) {
   const pauseItem = (key) => { pausedRef.current.add(key); updateItem(key, { status: 'paused' }); };
   const resumeItem = (key) => { pausedRef.current.delete(key); updateItem(key, { status: 'pending' }); };
   const cancelItem = async (item) => {
+    if (cancelledRef.current.has(item.key)) return;
+    cancelledRef.current.add(item.key);
     pausedRef.current.add(item.key);
     if (item.uploadId) { try { await del(`/api/uploads/${item.uploadId}`); } catch {} }
     setItems(prev => prev.filter(it => it.key !== item.key));
+    setCancelTarget(null);
+  };
+  const requestCancel = (item) => {
+    if (item.received > 0 || item.uploadId) setCancelTarget(item);
+    else cancelItem(item);
   };
 
-  const jobAction = async (id, action, msg) => {
+  /* Single-flight guard so double-clicks cannot send duplicate job actions. */
+  const runGuarded = async (key, fn) => {
+    if (busyKeyRef.current) return;
+    busyKeyRef.current = key;
+    setBusyKey(key);
+    try { await fn(); }
+    finally { busyKeyRef.current = ''; setBusyKey(''); }
+  };
+  const jobAction = (id, action, msg) => runGuarded(`${action}:${id}`, async () => {
     try { await post(`/api/jobs/${id}/${action}`, {}); onToast?.(msg); await refresh(); }
     catch (e) { onToast?.(e.message); }
+  });
+  const retryJob = (job) => {
+    if (!job.lecture_id || busyKeyRef.current) return;
+    return runGuarded(`retry:${job.id}`, async () => {
+      try {
+        await post(`/api/lectures/${job.lecture_id}/retranscribe`, { start_sec: 0, end_sec: null });
+        onToast?.('أُعيدت المادة إلى طابور التفريغ');
+        await refresh();
+      } catch (e) { onToast?.(e.message); }
+    });
   };
-  const retryJob = async (job) => {
-    if (!job.lecture_id) return;
-    try {
-      await post(`/api/lectures/${job.lecture_id}/retranscribe`, { start_sec: 0, end_sec: null });
-      onToast?.('أُعيدت المادة إلى طابور التفريغ');
-      await refresh();
-    } catch (e) { onToast?.(e.message); }
-  };
-  const confirmDelete = async () => {
+  const confirmDelete = () => {
     if (!deleteTarget) return;
-    try {
-      await del(`/api/jobs/${deleteTarget.id}`, { confirm: 'DELETE' });
-      setItems(prev => prev.filter(it => it.lectureId !== deleteTarget.id));
-      onToast?.('حُذفت العملية من الطابور');
-      await refresh();
-    } catch (e) { onToast?.(e.message); }
-    finally { setDeleteTarget(null); }
+    return runGuarded(`delete:${deleteTarget.id}`, async () => {
+      try {
+        await del(`/api/jobs/${deleteTarget.id}`, { confirm: 'DELETE' });
+        setItems(prev => prev.filter(it => it.lectureId !== deleteTarget.id));
+        onToast?.('حُذفت العملية من الطابور');
+        setDeleteTarget(null);
+        await refresh();
+      } catch (e) { onToast?.(e.message); }
+    });
   };
 
   const jobByLecture = new Map(jobs.map(j => [j.lecture_id, j]));
@@ -253,7 +287,7 @@ export default function Ingest({ onOpen, onToast, onDirty }) {
                 {it.status === 'uploading' && <button className="btn sm" onClick={() => pauseItem(it.key)}><Pause size={13} /> إيقاف</button>}
                 {it.status === 'paused' && <button className="btn sm" onClick={() => resumeItem(it.key)}><Play size={13} /> استئناف</button>}
                 {job?.status === 'done' && <button className="btn sm" onClick={() => onOpen?.(job.lecture_id)}><ArrowUpRight size={13} /> فتح</button>}
-                <button className="btn sm danger" onClick={() => cancelItem(it)}><X size={13} /> إزالة</button>
+                <button className="btn sm danger" onClick={() => requestCancel(it)}><X size={13} /> إزالة</button>
               </div>
             </div>;
           })}
@@ -323,16 +357,16 @@ export default function Ingest({ onOpen, onToast, onDirty }) {
             </div>
             <div className="row wrap ing-row-actions" style={{ gap: 6 }}>
               {(j.status === 'queued' || j.status === 'running') &&
-                <button className="btn sm" onClick={() => jobAction(j.id, 'pause', 'أُوقفت المهمة مؤقتاً')}><Pause size={13} /> إيقاف مؤقت</button>}
+                <button className="btn sm" disabled={!!busyKey} onClick={() => jobAction(j.id, 'pause', 'أُوقفت المهمة مؤقتاً')}><Pause size={13} /> إيقاف مؤقت</button>}
               {j.status === 'paused' &&
-                <button className="btn sm" onClick={() => jobAction(j.id, 'resume', 'استُؤنفت المهمة')}><Play size={13} /> استئناف</button>}
+                <button className="btn sm" disabled={!!busyKey} onClick={() => jobAction(j.id, 'resume', 'استُؤنفت المهمة')}><Play size={13} /> استئناف</button>}
               {isLive &&
-                <button className="btn sm danger" onClick={() => jobAction(j.id, 'stop', 'أُلغيت المهمة')}><Square size={13} /> إيقاف</button>}
+                <button className="btn sm danger" disabled={!!busyKey} onClick={() => jobAction(j.id, 'stop', 'أُلغيت المهمة')}><Square size={13} /> إيقاف</button>}
               {(j.status === 'error' || j.status === 'cancelled') && j.lecture_id &&
-                <button className="btn sm" onClick={() => retryJob(j)}><RotateCcw size={13} /> إعادة</button>}
+                <button className="btn sm" disabled={!!busyKey} onClick={() => retryJob(j)}><RotateCcw size={13} /> إعادة</button>}
               {j.lecture_id && <button className="btn sm" onClick={() => onOpen?.(j.lecture_id)}><ArrowUpRight size={13} /> المادة</button>}
               <button className="btn sm danger" title="حذف العملية" aria-label="حذف العملية"
-                onClick={() => setDeleteTarget(j)}><Trash2 size={13} /></button>
+                disabled={!!busyKey} onClick={() => setDeleteTarget(j)}><Trash2 size={13} /></button>
             </div>
           </div>;
         })}
@@ -341,7 +375,11 @@ export default function Ingest({ onOpen, onToast, onDirty }) {
 
       {deleteTarget && <ConfirmDialog open title="حذف العملية" danger confirmLabel="حذف"
         message={`هل تريد حذف عملية «${deleteTarget.lecture_title || deleteTarget.id}» من الطابور؟ لا تُحذف المادة ولا ملفاتها، تُحذف العملية فقط.`}
-        onClose={() => setDeleteTarget(null)} onConfirm={confirmDelete} />}
+        busy={busyKey === `delete:${deleteTarget.id}`}
+        onClose={() => { if (!busyKey) setDeleteTarget(null); }} onConfirm={confirmDelete} />}
+      {cancelTarget && <ConfirmDialog open title="إزالة الملف الجاري رفعه؟" danger confirmLabel="إزالة وإلغاء الرفع"
+        message={`رُفع ${toHindiDigits(Math.round((cancelTarget.received || 0) / 1024 / 1024 * 10) / 10)} ميغابايت (${toHindiDigits(cancelTarget.file.size ? Math.round(cancelTarget.received / cancelTarget.file.size * 100) : 0)}٪) من «${cancelTarget.file.name}». سيُحذف الجزء المرفوع ولا يمكن استئنافه.`}
+        onClose={() => setCancelTarget(null)} onConfirm={() => cancelItem(cancelTarget)} />}
     </div>
   );
 }

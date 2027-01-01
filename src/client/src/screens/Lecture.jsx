@@ -199,6 +199,7 @@ export default function Lecture({ id, initialSec, onBack, onToast, onDirty }) {
   const [notesOpen, setNotesOpen] = useState(false);
   const [confirm, setConfirm] = useState(null); // { kind: 'lecture' | 'note', target }
   const [deleting, setDeleting] = useState(false);
+  const [suggestBusy, setSuggestBusy] = useState(null);
   const [coverSheet, setCoverSheet] = useState(false);
 
   const secInitRef = useRef(null);
@@ -215,7 +216,7 @@ export default function Lecture({ id, initialSec, onBack, onToast, onDirty }) {
   }, [initialSec]);
   useEffect(() => {
     const state = data?.jobs?.[0]?.status;
-    if (state === 'queued' || state === 'running') { const t = setTimeout(load, 2500); return () => clearTimeout(t); }
+    if (['queued', 'running', 'paused'].includes(state)) { const t = setTimeout(load, 2500); return () => clearTimeout(t); }
   }, [data?.jobs, load]);
 
   if (!data) return (
@@ -248,11 +249,14 @@ export default function Lecture({ id, initialSec, onBack, onToast, onDirty }) {
     finally { setDeleting(false); }
   };
   const suggestNote = async (n) => {
+    if (suggestBusy) return;
+    setSuggestBusy(n.id);
     try {
       const r = await post(`/api/notes/${n.id}/suggest`);
-      onToast?.(r.ok ? 'اقترح AI العنوان والوصف والوسوم' : (r.error || 'تعذّر الاقتراح'));
-      if (r.ok) { load(); onDirty?.(); }
+      onToast?.(r?.ok ? 'اقترح AI العنوان والوصف والوسوم' : (r?.error || 'تعذّر الاقتراح'));
+      if (r?.ok) { load(); onDirty?.(); }
     } catch (e) { onToast?.(e.message); }
+    finally { setSuggestBusy(null); }
   };
   const seekTo = (t, autoplay = false) => {
     const media = document.querySelector('.player video, .player audio');
@@ -375,6 +379,7 @@ export default function Lecture({ id, initialSec, onBack, onToast, onDirty }) {
           <p className="small lec-notes-hint">قائمة مطوية افتراضياً · اضغط على أي كارت للانتقال والتشغيل من بدايته</p>
           {notesOpen && <div className="lec-notes-grid">
             {notes.map(n => <NoteCard key={n.id} note={n} active={activeNote?.id === n.id}
+              busy={suggestBusy === n.id}
               onPlay={playNote} onEdit={() => setNoteDraft(n)} onDelete={t => setConfirm({ kind: 'note', target: t })} onSuggest={suggestNote} />)}
             {!notes.length && <div className="lec-state">
               <span className="lec-state-icon" aria-hidden="true"><ListChecks size={22} /></span>

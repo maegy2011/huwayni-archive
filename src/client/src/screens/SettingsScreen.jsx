@@ -7,6 +7,29 @@ import { PRESETS, contrastRatio, hexToRgb, onColor } from '../utils';
 
 const MAX_SHEIKH_IMAGE_BYTES = 20 * 1024 * 1024;
 const ALLOWED_IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/webp', 'image/gif'];
+const TEXT_AA_RATIO = 4.5;
+const DARK_PAPER_RGB = [28, 26, 22];
+const LIGHT_PAPER_RGB = [250, 248, 243];
+/** Match App's resolved theme so 'system' uses the actual paper, not the dark fallback. */
+const resolvedMode = (mode) => mode === 'system'
+  ? (window.matchMedia?.('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')
+  : (mode === 'light' ? 'light' : 'dark');
+const paperForMode = (mode) => resolvedMode(mode) === 'light' ? LIGHT_PAPER_RGB : DARK_PAPER_RGB;
+/** Nudge a preset accent along its hue axis until it meets WCAG AA text contrast. */
+const ensureTextContrast = (hex, paper, minRatio = TEXT_AA_RATIO) => {
+  const rgb = hexToRgb(hex);
+  if (!rgb) return null;
+  if (contrastRatio(rgb, paper) >= minRatio) return hex;
+  const target = paper[0] > 128 ? [0, 0, 0] : [255, 255, 255];
+  for (let step = 1; step <= 100; step++) {
+    const t = step / 100;
+    const mix = rgb.map((v, i) => Math.round(v + (target[i] - v) * t));
+    if (contrastRatio(mix, paper) >= minRatio) {
+      return '#' + mix.map(v => v.toString(16).padStart(2, '0')).join('');
+    }
+  }
+  return null;
+};
 
 /** Scoped layout rules: tokens only, no theme.css edits. Unlayered so they extend @layer components. */
 const SETTINGS_CSS = `
@@ -283,10 +306,22 @@ export default function SettingsScreen({ theme, setTheme, onToast, onDirty }) {
   const setColor = (k, hex) => {
     const rgb = hexToRgb(hex);
     if (!rgb) return;
-    const paper = theme.mode === 'light' ? [250, 248, 243] : [28, 26, 22];
+    const paper = paperForMode(theme.mode);
     const ratio = contrastRatio(rgb, paper);
-    if (ratio < 3) { onToast?.('تحذير AA: اللون قريب جداً من الخلفية، اختر لوناً أوضح'); return; }
+    if (ratio < TEXT_AA_RATIO) {
+      onToast?.('تحذير AA: اللون قريب جداً من الخلفية للنص (الحد ٤٫٥:١)، اختر لوناً أوضح أو أغمق');
+      return;
+    }
     applyTheme({ [k]: hex, [`on_${k}`]: onColor(hex) });
+  };
+  const applyPreset = (k, p) => {
+    const paper = paperForMode(theme.mode);
+    const olive = ensureTextContrast(p.olive, paper);
+    const brass = ensureTextContrast(p.brass, paper);
+    if (!olive || !brass) return onToast?.('تحذير AA: تعذّر ضبط هذا القالب للوضع الحالي');
+    const adjusted = olive !== p.olive || brass !== p.brass;
+    applyTheme({ preset: k, olive, brass, on_olive: onColor(olive), on_brass: onColor(brass) });
+    if (adjusted) onToast?.('طُبّق القالب مع ضبط التباين لتحقيق AA');
   };
   const filtered = models.filter(m => m.toLowerCase().includes(modelQuery.trim().toLowerCase()));
   const importZip = async () => {
@@ -427,7 +462,7 @@ export default function SettingsScreen({ theme, setTheme, onToast, onDirty }) {
                 {Object.entries(PRESETS).map(([k, p]) => <button key={k}
                   className={`chip stg-preset ${theme.preset === k ? 'active' : ''}`}
                   aria-pressed={theme.preset === k}
-                  onClick={() => applyTheme({ preset: k, olive: p.olive, brass: p.brass, on_olive: onColor(p.olive), on_brass: onColor(p.brass) })}>
+                  onClick={() => applyPreset(k, p)}>
                   <span className="stg-swatch-pair" aria-hidden="true">
                     <span className="stg-swatch-dot" style={{ background: p.olive }} />
                     <span className="stg-swatch-dot" style={{ background: p.brass }} />

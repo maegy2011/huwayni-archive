@@ -1,8 +1,9 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { X, Download, FileText, FileAudio, Trash2, RefreshCw, Check, Search, ImagePlus, Upload } from 'lucide-react';
 import { get, post, put, patch, del, sendBlob, url } from '../api';
 import ConfirmDialog from './ConfirmDialog';
 import CoverImage from './CoverImage';
+import { JOB_LABELS, formatJobMessage } from '../jobStatus';
 import { hms, mergeRetranscribedSegments } from '../utils';
 
 /** Scoped mobile rules for shared sheets: 44px targets and wrap-safe Arabic rows. */
@@ -34,14 +35,59 @@ const SHEETS_CSS = `
 }
 `;
 
-const Backdrop = ({ children, onClose }) => (
-  <div className="sheet-backdrop" onClick={e => e.target === e.currentTarget && onClose?.()}>
-    <div className="sheet" role="dialog" aria-modal="true" style={{ maxWidth: 'min(760px, 100%)' }}>
-      <style>{SHEETS_CSS}</style>
-      {children}
+/** Escape-to-close + Tab focus trap for modal sheets; restores focus on unmount. */
+export function useSheetFocusTrap(ref, onClose, busy = false) {
+  const onCloseRef = useRef(onClose);
+  const busyRef = useRef(busy);
+  onCloseRef.current = onClose;
+  busyRef.current = busy;
+  useEffect(() => {
+    const prev = document.activeElement;
+    const root = ref.current;
+    const focusables = () => Array.from(root?.querySelectorAll(
+      'a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])'
+    ) || []).filter(el => el.getClientRects().length > 0);
+    const timer = window.setTimeout(() => focusables()[0]?.focus(), 0);
+    const onKey = (e) => {
+      /* A nested ConfirmDialog owns keyboard handling while open. */
+      if (document.querySelector('.confirm-dialog[role="dialog"]')) return;
+      if (e.key === 'Escape') {
+        if (busyRef.current) return;
+        e.preventDefault(); e.stopPropagation();
+        onCloseRef.current?.();
+        return;
+      }
+      if (e.key !== 'Tab' || !root) return;
+      const list = focusables();
+      if (!list.length) { e.preventDefault(); return; }
+      const first = list[0], last = list[list.length - 1];
+      if (e.shiftKey && (document.activeElement === first || !root.contains(document.activeElement))) {
+        e.preventDefault(); last.focus();
+      } else if (!e.shiftKey && (document.activeElement === last || !root.contains(document.activeElement))) {
+        e.preventDefault(); first.focus();
+      }
+    };
+    document.addEventListener('keydown', onKey, true);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener('keydown', onKey, true);
+      if (prev && typeof prev.focus === 'function' && document.contains(prev)) prev.focus();
+    };
+  }, [ref]);
+}
+
+const Backdrop = ({ children, onClose, busy = false }) => {
+  const ref = useRef(null);
+  useSheetFocusTrap(ref, onClose, busy);
+  return (
+    <div className="sheet-backdrop" onClick={e => e.target === e.currentTarget && !busy && onClose?.()}>
+      <div className="sheet" ref={ref} role="dialog" aria-modal="true" style={{ maxWidth: 'min(760px, 100%)' }}>
+        <style>{SHEETS_CSS}</style>
+        {children}
+      </div>
     </div>
-  </div>
-);
+  );
+};
 const Head = ({ title, onClose }) => (
   <div className="sheet-head"><h2>{title}</h2><button className="icon-btn" onClick={onClose} aria-label="إغلاق"><X size={18} /></button></div>
 );
@@ -78,18 +124,26 @@ export function DiffSheet({ lecture, onClose, onToast }) {
 
 export function SyncReviewSheet({ lecture, onClose, onSaved, onToast }) {
   const [segs, setSegs] = useState((lecture.segments || []).map(s => ({ ...s, start: (s.start_ms / 1000).toFixed(2), end: (s.end_ms / 1000).toFixed(2) })));
+  const [saving, setSaving] = useState(false);
   const change = (i, k, v) => setSegs(a => a.map((s, j) => j === i ? { ...s, [k]: v } : s));
+  const invalidIdx = segs.findIndex(s => {
+    const a = Number(s.start), b = Number(s.end);
+    return !Number.isFinite(a) || !Number.isFinite(b) || a < 0 || b <= a;
+  });
   const save = async () => {
+    if (saving || invalidIdx >= 0) return;
+    setSaving(true);
     try {
       await put(`/api/lectures/${lecture.id}/segments`, { segments: segs.map((s, idx) => ({
         idx, start_ms: Math.round(Number(s.start) * 1000), end_ms: Math.round(Number(s.end) * 1000), text: s.text,
       })) });
       onToast?.('حُفظت مراجعة المزامنة وأُعيد توليد JSON/SRT'); onSaved?.(); onClose?.();
     } catch (e) { onToast?.(e.message); }
+    finally { setSaving(false); }
   };
   return (
-    <Backdrop onClose={onClose}>
-      <Head title="مراجعة وتصحيح ملف المزامنة" onClose={onClose} />
+    <Backdrop onClose={onClose} busy={saving}>
+      <Head title="مراجعة وتصحيح ملف المزامنة" onClose={saving ? () => {} : onClose} />
       <div className="sheet-body">
         <p className="small muted" style={{ marginBlockEnd: 12 }}>تعديل التوقيتات والربط بالمقطع فقط — لا يمس نص الجملة آلياً.</p>
         <div style={{ display: 'grid', gap: 8, minWidth: 0 }}>
@@ -104,9 +158,13 @@ export function SyncReviewSheet({ lecture, onClose, onSaved, onToast }) {
             </div>
           ))}
         </div>
+        {invalidIdx >= 0 && <p className="small mt-4" role="alert" style={{ color: 'var(--destructive)' }}>
+          تحقق من التوقيتات: بداية ونهاية الجملة رقم {invalidIdx + 1} يجب أن تكونا أرقاماً محدودة، والنهاية أكبر من البداية.
+        </p>}
       </div>
-      <div className="sheet-foot row wrap"><button className="btn primary" onClick={save}><Check size={14} /> حفظ المزامنة</button>
-        <button className="btn" onClick={onClose}>إلغاء</button></div>
+      <div className="sheet-foot row wrap"><button className="btn primary" onClick={save} disabled={saving || invalidIdx >= 0}>
+        <Check size={14} /> {saving ? 'جارٍ الحفظ…' : 'حفظ المزامنة'}</button>
+        <button className="btn" onClick={onClose} disabled={saving}>إلغاء</button></div>
     </Backdrop>
   );
 }
@@ -120,18 +178,22 @@ export function RetranscribeSheet({ lecture, onClose, onToast, onSaved }) {
   const [jobId, setJobId] = useState(null);
   const [jobProgress, setJobProgress] = useState(0);
   const [jobMessage, setJobMessage] = useState('');
+  const [jobStatus, setJobStatus] = useState('');
   const startSec = Number(start);
   const endSec = mode === 'to_end' ? null : Number(end);
   const valid = Number.isFinite(startSec) && startSec >= 0 &&
     (mode === 'to_end' || (Number.isFinite(endSec) && endSec > startSec));
-  /* Poll the queued batched ASR job every 1.5s, up to 10 minutes. */
+  /* Poll the queued batched ASR job every 1.5s, up to 10 minutes.
+     Stop immediately on terminal/non-running states instead of spinning. */
   useEffect(() => {
     if (!jobId) return;
     let cancelled = false;
     let polls = 0;
+    let inFlight = false;
     const MAX_POLLS = 400; // 400 × 1.5s = 10 min
     const poll = async () => {
-      if (cancelled) return;
+      if (cancelled || inFlight) return;
+      inFlight = true;
       polls += 1;
       try {
         const j = await get(`/api/jobs/${jobId}`);
@@ -140,20 +202,31 @@ export function RetranscribeSheet({ lecture, onClose, onToast, onSaved }) {
         setJobMessage(j.message || '');
         if (j.status === 'done') {
           setProposal(j.result_json?.segments || []);
+          setJobStatus(''); setJobId(null); setBusy(false);
+          return;
+        }
+        if (j.status === 'paused' || j.status === 'cancelled') {
+          setJobStatus(j.status);
+          setJobMessage(formatJobMessage(j));
           setJobId(null); setBusy(false);
           return;
         }
         if (j.status === 'error') {
+          setJobStatus('error');
+          setJobMessage(j.error || formatJobMessage(j) || 'تعذّر إعادة التفريغ');
           onToast?.(j.error || 'تعذّر إعادة التفريغ');
           setJobId(null); setBusy(false);
           return;
         }
       } catch (e) {
         if (cancelled) return;
+        setJobStatus('error');
+        setJobMessage(e.message);
         onToast?.(e.message);
         setJobId(null); setBusy(false);
         return;
-      }
+      } finally { inFlight = false; }
+      if (cancelled) return;
       if (polls >= MAX_POLLS) {
         onToast?.('انتهت مهلة الانتظار (10 دقائق) — تابع المهمة في شاشة الطابور');
         setJobId(null); setBusy(false);
@@ -165,7 +238,7 @@ export function RetranscribeSheet({ lecture, onClose, onToast, onSaved }) {
   }, [jobId]);
   const run = async () => {
     if (!valid || busy) return;
-    setBusy(true); setProposal(null); setJobProgress(0); setJobMessage('');
+    setBusy(true); setProposal(null); setJobStatus(''); setJobProgress(0); setJobMessage('');
     try {
       const r = await post(`/api/lectures/${lecture.id}/retranscribe`, { start_sec: startSec, end_sec: endSec });
       setJobId(r.jobId);
@@ -190,8 +263,8 @@ export function RetranscribeSheet({ lecture, onClose, onToast, onSaved }) {
     finally { setBusy(false); }
   };
   return (
-    <Backdrop onClose={onClose}>
-      <Head title="إعادة تفريغ مقطع" onClose={onClose} />
+    <Backdrop onClose={onClose} busy={busy}>
+      <Head title="إعادة تفريغ مقطع" onClose={busy ? () => {} : onClose} />
       <div className="sheet-body">
         <p className="small muted" style={{ marginBlockEnd: 12 }}>يعيد TinyASR على النطاق المحدد من الصوت الأصلي فقط، ثم يعرض المقترح قبل التطبيق.</p>
         <div className="row wrap" style={{ marginBlockEnd: 12, gap: 6 }}>
@@ -215,6 +288,10 @@ export function RetranscribeSheet({ lecture, onClose, onToast, onSaved }) {
           </div>
           <div className="sanad"><div className="sanad-fill" style={{ width: `${Math.round(jobProgress * 100)}%` }} /></div>
         </div>}
+        {jobStatus && <p className="mt-4 small" role="status" aria-live="polite"
+          style={{ color: jobStatus === 'paused' ? 'var(--ink-2)' : 'var(--destructive)' }}>
+          {JOB_LABELS[jobStatus] || jobStatus}{jobMessage ? ` · ${jobMessage}` : ''} — تابع المهمة من شاشة «الرفع وطابور التفريغ» أو أعد المحاولة.
+        </p>}
         {proposal && <div className="mt-4">
           <h3 className="small">المقترح ({proposal.length} جملة)</h3>
           <div className="diff-box reader mt-2">{proposal.map(p => `${hms(p.start_ms / 1000)}  ${p.text}`).join('\n') || 'لم يُتعرف على كلام في هذا النطاق'}</div>
@@ -252,8 +329,8 @@ export function ExportSheet({ lecture, onClose, onToast }) {
   ];
   return (
     <>
-    <Backdrop onClose={onClose}>
-      <Head title="التصدير وإدارة الوسائط" onClose={onClose} />
+    <Backdrop onClose={onClose} busy={mediaBusy}>
+      <Head title="التصدير وإدارة الوسائط" onClose={mediaBusy ? () => {} : onClose} />
       <div className="sheet-body">
         <div style={{ display: 'grid', gap: 8, minWidth: 0 }}>
           {formats.map(([fmt, label]) => (
@@ -292,6 +369,14 @@ export function ExportSheet({ lecture, onClose, onToast }) {
   );
 }
 
+const MAX_COVER_IMAGE_BYTES = 20 * 1024 * 1024;
+const ALLOWED_COVER_TYPES = ['image/png', 'image/jpeg', 'image/webp', 'image/gif'];
+const checkCoverImage = (f) => {
+  if (f.size > MAX_COVER_IMAGE_BYTES) return 'حجم الصورة كبير جداً (الحد ٢٠ ميغابايت)';
+  if (f.type && !ALLOWED_COVER_TYPES.includes(f.type)) return 'صيغة الصورة غير مدعومة (PNG/JPEG/WebP/GIF)';
+  return '';
+};
+
 /** Manual cover per lecture + named sheikh default covers. */
 export function CoverSheet({ lecture, onClose, onSaved, onToast }) {
   const [sheikhs, setSheikhs] = useState([]);
@@ -312,6 +397,8 @@ export function CoverSheet({ lecture, onClose, onSaved, onToast }) {
 
   const saveManual = async () => {
     if (!file || busy) return;
+    const err = checkCoverImage(file);
+    if (err) return onToast?.(err);
     setBusy(true);
     try {
       await sendBlob(`/api/lectures/${lecture.id}/cover`, file, 'PUT', file.type || 'application/octet-stream');
@@ -335,6 +422,8 @@ export function CoverSheet({ lecture, onClose, onSaved, onToast }) {
   const addSheikh = async () => {
     const n = name.trim();
     if (!n || !sheikhFile || busy) return;
+    const err = checkCoverImage(sheikhFile);
+    if (err) return onToast?.(err);
     setBusy(true);
     try {
       await sendBlob(`/api/covers/sheikhs?name=${encodeURIComponent(n)}`, sheikhFile, 'POST', sheikhFile.type || 'application/octet-stream');
@@ -344,8 +433,8 @@ export function CoverSheet({ lecture, onClose, onSaved, onToast }) {
   };
   return (
     <>
-    <Backdrop onClose={onClose}>
-      <Head title="صورة المادة والصور الافتراضية" onClose={onClose} />
+    <Backdrop onClose={onClose} busy={busy}>
+      <Head title="صورة المادة والصور الافتراضية" onClose={busy ? () => {} : onClose} />
       <div className="sheet-body">
         <h3 className="small" style={{ marginBlockEnd: 8 }}>صورة يدوية لهذه المادة</h3>
         <div className="row wrap" style={{ gap: 10 }}>
@@ -353,7 +442,8 @@ export function CoverSheet({ lecture, onClose, onSaved, onToast }) {
             {preview ? <img src={preview} alt="معاينة الصورة" /> : <CoverImage src={lecture.cover_url} alt="غلاف المادة" />}
           </div>
           <div style={{ flex: '1 1 160px', minWidth: 0, display: 'grid', gap: 8 }}>
-            <input type="file" accept="image/*" className="cv-file" onChange={e => setFile(e.target.files?.[0] || null)} aria-label="اختيار صورة المادة" />
+            <input type="file" accept="image/png,image/jpeg,image/webp,image/gif" className="cv-file"
+              onChange={e => { const f = e.target.files?.[0] || null; const err = f ? checkCoverImage(f) : ''; if (err) onToast?.(err); setFile(f); }} aria-label="اختيار صورة المادة" />
             <div className="row wrap" style={{ gap: 6 }}>
               <button className="btn sm primary" onClick={saveManual} disabled={!file || busy}><ImagePlus size={14} /> حفظ صورة المادة</button>
               {lecture.has_manual_cover && <button className="btn sm danger" onClick={() => setRemoveConfirm(true)} disabled={busy}><Trash2 size={14} /> إزالة</button>}
@@ -381,12 +471,13 @@ export function CoverSheet({ lecture, onClose, onSaved, onToast }) {
           <label>إضافة صورة شيخ جديد</label>
           <div className="row wrap" style={{ gap: 6 }}>
             <input value={name} onChange={e => setName(e.target.value)} placeholder="اسم الشيخ (مثلاً: الحويني)" style={{ flex: '1 1 140px', minWidth: 0 }} />
-            <input type="file" accept="image/*" className="cv-file" onChange={e => setSheikhFile(e.target.files?.[0] || null)} aria-label="صورة الشيخ" style={{ flex: '1 1 140px' }} />
+            <input type="file" accept="image/png,image/jpeg,image/webp,image/gif" className="cv-file"
+              onChange={e => { const f = e.target.files?.[0] || null; const err = f ? checkCoverImage(f) : ''; if (err) onToast?.(err); setSheikhFile(f); }} aria-label="صورة الشيخ" style={{ flex: '1 1 140px' }} />
             <button className="btn sm primary" onClick={addSheikh} disabled={!name.trim() || !sheikhFile || busy}><Upload size={14} /> حفظ</button>
           </div>
         </div>
       </div>
-      <div className="sheet-foot"><button className="btn" onClick={onClose}>إغلاق</button></div>
+      <div className="sheet-foot"><button className="btn" onClick={onClose} disabled={busy}>إغلاق</button></div>
     </Backdrop>
       <ConfirmDialog open={removeConfirm} title="إزالة صورة المادة؟"
         message="تُحذف صورة هذه المادة من الجهاز؛ وإن كانت مضبوطة على صورة شيخ ستظهر صورة الشيخ بدلاً منها."
@@ -465,7 +556,7 @@ export function SeriesPickerSheet({ series, lectures, onClose, onSaved, onToast 
   return (
     <>
       <style>{SERIES_PICKER_CSS}</style>
-      <Backdrop onClose={busy ? () => {} : onClose}>
+      <Backdrop onClose={onClose} busy={busy}>
         <Head title={`إضافة مواد إلى «${series.title}»`} onClose={busy ? () => {} : onClose} />
         <div className="sheet-body">
           <div className="field sp-search"><label htmlFor="series-picker-search">بحث في العنوان والوصف والتصنيف والوسوم</label>

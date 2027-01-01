@@ -1,5 +1,43 @@
 # Changelog
 
+## 1.2.0 — 2027-01-01
+
+Security hardening and playback/session reliability release following a full
+API/function/feature/security audit of all 60 endpoints and the client.
+
+- **Real authentication gate (P0):** signed HMAC-SHA256 HttpOnly `SameSite=Strict`
+  session cookie issued by `/api/lock/verify`, required on all `/api/*` when
+  `lock_hash` exists; `/api/health` now reports `authenticated`. Enabling/changing
+  the passphrase while locked requires an existing session. CSRF `Origin`
+  validation, `nosniff`, `X-Frame-Options`, `Referrer-Policy`, and a hash-pinned
+  CSP. Existing passphrase hash is preserved.
+- **XSS & MIME:** upload MIME derived only from an audio/video extension
+  allowlist; `/api/lectures/:id/media` never echoes client-supplied MIME and
+  always sends `Content-Disposition: attachment`.
+- **Path & archive safety:** `assertWithinData()` (realpath + symlink rejection)
+  on every DB-stored path; `removeWithinData()` uses `lstatSync`; chunk uploads
+  capped at 8 MiB with strict sequential offsets and atomic completion; archive
+  import capped at 2 GiB with ZIP magic, `confirm=DELETE` for replace mode,
+  manifest path containment and zip-bomb limits, staged `import.sqlite`.
+- **Protocol & resilience:** 416 for invalid `Range` (was malformed 206/crash),
+  413 for oversized bodies, generic 500 without error leakage, per-IP rate limits
+  on lock/NIM/export/upload, sanitized NIM upstream errors, transactional
+  `rebuildSearchIndex()`, `jobQueue.stop()` before lecture deletion, DB-first
+  ordering on media-state and cover replacement.
+- **Playback & features:** media now seeks once on load to saved/deep-link
+  position (`initialSec`); review-session `unlisten` TypeError and unbounded
+  polling fixed; `paused` included in live polling; frozen-roll prev/next uses
+  displayed index; `newest` job sort implemented; Ctrl+N no longer hijacked;
+  A→B safe when duration unknown; upload cancel/pref persist races removed.
+- **Accessibility:** visible `:focus-visible` rings restored, AA text contrast
+  4.5:1 guard applied to custom colors and presets (system-mode aware),
+  `--lec-soft` raised to ≈8:1, Escape + focus trap on all sheets, 44px tablet
+  controls, hardened lock screen (busy state, inline error, show/hide password).
+- **Verification:** all seven suites pass, including new `scripts/test_security.js`
+  (lock bypass, CSRF, MIME, path containment, symlink escape, Range, chunk cap,
+  zip-slip, rate limits); low-memory esbuild bundle `app.js 911.2kb`,
+  `app.css 26.1kb`.
+
 ## 1.1.0 — 2027-01-01
 
 Major transcription reliability, parallel queue, and mobile reading experience

@@ -108,6 +108,7 @@ export default function NotesScreen({ onOpen, onToast, onDirty }) {
   const sessionRef = useRef([]);
   const runningRef = useRef(false);
   const idxRef = useRef(-1);
+  const advanceLockRef = useRef(false);
   sessionRef.current = session;
   runningRef.current = sessionRunning;
   idxRef.current = playingIdx;
@@ -126,18 +127,21 @@ export default function NotesScreen({ onOpen, onToast, onDirty }) {
 
   useEffect(() => { load(); }, [load]);
 
-  /* Keep the review queue in sync with edits/deletes made elsewhere (e.g. Lecture screen). */
+  /* Keep the review queue in sync with edits/deletes made elsewhere (e.g. Lecture screen).
+     Refs are updated outside any setState updater so render stays pure. */
   useEffect(() => {
     if (error || loading) return;
     const byId = new Map(notes.map(n => [n.id, n]));
-    setSession(prev => {
-      const next = prev.map(n => byId.get(n.id)).filter(Boolean);
-      if (next.length !== prev.length) {
-        runningRef.current = false; idxRef.current = -1;
-        setPlayingIdx(-1); setSessionRunning(false);
-      }
-      return next.length === prev.length && next.every((n, i) => n === prev[i]) ? prev : next;
-    });
+    const prev = sessionRef.current;
+    const next = prev.map(n => byId.get(n.id)).filter(Boolean);
+    if (next.length !== prev.length) {
+      runningRef.current = false; idxRef.current = -1;
+      setPlayingIdx(-1); setSessionRunning(false);
+    }
+    if (next.length !== prev.length || next.some((n, i) => n !== prev[i])) {
+      sessionRef.current = next;
+      setSession(next);
+    }
   }, [notes, loading, error]);
 
   const sorted = useMemo(() => [...notes].sort((a, b) =>
@@ -148,9 +152,8 @@ export default function NotesScreen({ onOpen, onToast, onDirty }) {
 
   const lectureTitle = useCallback(id => lectures.find(l => l.id === id)?.title || 'مادة', [lectures]);
 
+  /* Delegate seeking to the Lecture/PlayerDeck deep-link path; never touch DOM media here. */
   const playAt = useCallback((n) => {
-    const media = document.querySelector('.player video, .player audio');
-    if (media) { try { media.currentTime = n.start_sec; void media.play(); } catch {} }
     onOpen(n.lecture_id, n.start_sec);
   }, [onOpen]);
 
@@ -165,8 +168,9 @@ export default function NotesScreen({ onOpen, onToast, onDirty }) {
     idxRef.current = index;
     setPlayingIdx(index);
     playAt(n);
-    if (index === 0) onToast?.(`جلسة مراجعة: ${list.length} ملاحظة · ${hms(n.start_sec)}`);
-    else onToast?.(`الملاحظة ${index + 1} من ${list.length} · ${hms(n.start_sec)}`);
+    onToast?.(index === 0
+      ? `جلسة مراجعة: ${list.length} ملاحظة · ${hms(n.start_sec)}`
+      : `الملاحظة ${index + 1} من ${list.length} · ${hms(n.start_sec)}`);
   }, [onToast, playAt]);
 
   const playSession = useCallback((list = sessionRef.current) => {
@@ -181,35 +185,53 @@ export default function NotesScreen({ onOpen, onToast, onDirty }) {
   useEffect(() => {
     if (!sessionRunning || playingIdx < 0) return;
     let cancelled = false;
-    let unlisten = () => {};
+    let retryId = null;
+    let detach = () => {};
+    const startedAt = Date.now();
+    const MAX_ATTEMPTS = 40;
+    const MAX_WAIT_MS = 12000;
     const attach = () => {
       if (cancelled) return;
       const media = document.querySelector('.player video, .player audio');
-      if (!media) { unlisten = window.setTimeout(attach, 300); return; }
+      if (!media) {
+        retryId = null;
+        if (Date.now() - startedAt >= MAX_WAIT_MS) return;
+        if ((attach.attempts = (attach.attempts || 0) + 1) > MAX_ATTEMPTS) return;
+        retryId = window.setTimeout(attach, 300);
+        return;
+      }
       const onTimeUpdate = () => {
-        if (!runningRef.current) return;
+        if (!runningRef.current || advanceLockRef.current) return;
         const list = sessionRef.current;
         const idx = idxRef.current;
         const cur = list[idx];
         if (!cur) return;
         if (media.currentTime >= cur.end_sec) {
+          advanceLockRef.current = true;
+          window.setTimeout(() => { advanceLockRef.current = false; }, 350);
           if (idx + 1 < list.length && list[idx + 1].lecture_id === cur.lecture_id) {
             playFrom(idx + 1, list);
           } else if (idx + 1 < list.length) {
             onToast?.(`انتقل إلى «${lectureTitle(list[idx + 1].lecture_id)}» وأكمل الجلسة`);
+            runningRef.current = false;
             setSessionRunning(false);
           } else {
             media.pause?.();
+            idxRef.current = -1; runningRef.current = false;
             setPlayingIdx(-1); setSessionRunning(false);
             onToast?.('انتهت جلسة المراجعة');
           }
         }
       };
       media.addEventListener('timeupdate', onTimeUpdate);
-      unlisten = () => media.removeEventListener('timeupdate', onTimeUpdate);
+      detach = () => media.removeEventListener('timeupdate', onTimeUpdate);
     };
     attach();
-    return () => { cancelled = true; unlisten(); };
+    return () => {
+      cancelled = true;
+      if (typeof retryId === 'number') window.clearTimeout(retryId);
+      detach();
+    };
   }, [sessionRunning, playingIdx, playFrom, onToast, lectureTitle]);
 
   const stopSession = () => {
@@ -226,6 +248,27 @@ export default function NotesScreen({ onOpen, onToast, onDirty }) {
     setSession([]);
   };
 
+  /** Keep refs, state and running flag in lockstep when an item is removed from the queue. */
+  const removeFromSession = (i) => {
+    const next = sessionRef.current.filter((_, j) => j !== i);
+    sessionRef.current = next;
+    setSession(next);
+    const cur = idxRef.current;
+    if (!next.length || cur === i) {
+      runningRef.current = false; idxRef.current = -1;
+      setSessionRunning(false); setPlayingIdx(-1);
+    } else if (cur > i) {
+      idxRef.current = cur - 1;
+      setPlayingIdx(cur - 1);
+    }
+  };
+
+  const playRow = (i) => {
+    runningRef.current = false;
+    setSessionRunning(false);
+    playFrom(i);
+  };
+
   const remove = async () => {
     if (!deleteTarget || deleting) return;
     setDeleting(true);
@@ -234,7 +277,9 @@ export default function NotesScreen({ onOpen, onToast, onDirty }) {
       onToast?.('حُذفت الملاحظة');
       setDeleteTarget(null);
       setEdit(prev => prev?.id === deleteTarget.id ? null : prev);
-      setSession(s => s.filter(x => x.id !== deleteTarget.id));
+      const nextSession = sessionRef.current.filter(x => x.id !== deleteTarget.id);
+      sessionRef.current = nextSession;
+      setSession(nextSession);
       runningRef.current = false; idxRef.current = -1;
       setPlayingIdx(-1); setSessionRunning(false);
       await load();
@@ -365,9 +410,9 @@ export default function NotesScreen({ onOpen, onToast, onDirty }) {
               </span>
               <div className="row ns-queue-actions" style={{ gap: 'var(--space-1)' }}>
                 <button className="icon-btn" aria-label={`تشغيل الملاحظة ${i + 1}`}
-                  onClick={() => { setSessionRunning(false); playFrom(i); }}><Play size={16} aria-hidden="true" /></button>
+                  onClick={() => playRow(i)}><Play size={16} aria-hidden="true" /></button>
                 <button className="icon-btn danger" aria-label={`إزالة الملاحظة ${i + 1}`}
-                  onClick={() => { setSession(s => s.filter(x => x.id !== n.id)); if (playingIdx === i) setPlayingIdx(-1); }}><X size={16} aria-hidden="true" /></button>
+                  onClick={() => removeFromSession(i)}><X size={16} aria-hidden="true" /></button>
               </div>
             </div>
             <div className="row wrap" style={{ gap: 'var(--space-2)' }}>

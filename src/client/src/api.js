@@ -5,11 +5,17 @@ export const BASE = (() => {
 })();
 
 export async function api(path, opts = {}) {
+  const method = String(opts.method || 'GET').toUpperCase();
+  const mutating = method !== 'GET' && method !== 'HEAD';
   const r = await fetch(BASE + path, {
     ...opts,
-    headers: opts.body instanceof FormData || opts.raw
-      ? { ...(opts.headers || {}) }
-      : { 'Content-Type': 'application/json', ...(opts.headers || {}) },
+    credentials: 'same-origin',
+    headers: {
+      ...(mutating ? { 'X-Requested-With': 'huwayni-archive' } : {}),
+      ...(opts.body instanceof FormData || opts.raw
+        ? { ...(opts.headers || {}) }
+        : { 'Content-Type': 'application/json', ...(opts.headers || {}) }),
+    },
   });
   const text = await r.text();
   let data;

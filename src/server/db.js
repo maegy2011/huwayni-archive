@@ -173,29 +173,37 @@ function getSeries() {
 
 /** Consolidated search index: lectures (body + metadata) and notes. */
 function rebuildSearchIndex() {
-  db.exec('DELETE FROM fts_lectures; DELETE FROM fts_notes;');
-  const lec = db.prepare('SELECT rowid, id, title, description, tags_json FROM lectures').all();
-  const insLec = db.prepare('INSERT INTO fts_lectures (rowid, title, description, tags, body) VALUES (?, ?, ?, ?, ?)');
-  for (const l of lec) {
-    const ts = getTextState(l.id);
-    const body = ts.approved_text || ts.formatted_text || ts.raw_text || getSegments(l.id).map(s => s.text).join(' ');
-    insLec.run(l.rowid, normalizeArabic(l.title), normalizeArabic(l.description),
-      normalizeArabic(JSON.parse(l.tags_json || '[]').join(' ')), normalizeArabic(body));
-  }
-  const notes = db.prepare('SELECT rowid, title, description, tags_json, category FROM notes').all();
-  const insNote = db.prepare('INSERT INTO fts_notes (rowid, title, description, tags, category, body) VALUES (?, ?, ?, ?, ?, ?)');
-  for (const n of notes) {
-    const tags = normalizeArabic(JSON.parse(n.tags_json || '[]').join(' '));
-    const desc = normalizeArabic(n.description);
-    insNote.run(n.rowid, normalizeArabic(n.title), desc, tags, normalizeArabic(n.category),
-      [n.title, n.description, tags, n.category].filter(Boolean).join(' ').normalize('NFC'));
-  }
-  /* Segment-level index: canonical time-aligned source, ranked by bm25(). */
-  db.exec('DELETE FROM fts_segments;');
-  const insSeg = db.prepare('INSERT INTO fts_segments (rowid, lecture_id, idx, start_ms, end_ms, body) VALUES (?, ?, ?, ?, ?, ?)');
-  const allSegs = db.prepare('SELECT id, lecture_id, idx, start_ms, end_ms, text FROM sync_segments ORDER BY lecture_id, idx').all();
-  for (const s of allSegs) {
-    insSeg.run(s.id, s.lecture_id, s.idx, s.start_ms, s.end_ms, normalizeArabic(s.text));
+  /* All FTS deletes + inserts must be atomic: a failed rebuild must never leave an empty index. */
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    db.exec('DELETE FROM fts_lectures; DELETE FROM fts_notes;');
+    const lec = db.prepare('SELECT rowid, id, title, description, tags_json FROM lectures').all();
+    const insLec = db.prepare('INSERT INTO fts_lectures (rowid, title, description, tags, body) VALUES (?, ?, ?, ?, ?)');
+    for (const l of lec) {
+      const ts = getTextState(l.id);
+      const body = ts.approved_text || ts.formatted_text || ts.raw_text || getSegments(l.id).map(s => s.text).join(' ');
+      insLec.run(l.rowid, normalizeArabic(l.title), normalizeArabic(l.description),
+        normalizeArabic(JSON.parse(l.tags_json || '[]').join(' ')), normalizeArabic(body));
+    }
+    const notes = db.prepare('SELECT rowid, title, description, tags_json, category FROM notes').all();
+    const insNote = db.prepare('INSERT INTO fts_notes (rowid, title, description, tags, category, body) VALUES (?, ?, ?, ?, ?, ?)');
+    for (const n of notes) {
+      const tags = normalizeArabic(JSON.parse(n.tags_json || '[]').join(' '));
+      const desc = normalizeArabic(n.description);
+      insNote.run(n.rowid, normalizeArabic(n.title), desc, tags, normalizeArabic(n.category),
+        [n.title, n.description, tags, n.category].filter(Boolean).join(' ').normalize('NFC'));
+    }
+    /* Segment-level index: canonical time-aligned source, ranked by bm25(). */
+    db.exec('DELETE FROM fts_segments;');
+    const insSeg = db.prepare('INSERT INTO fts_segments (rowid, lecture_id, idx, start_ms, end_ms, body) VALUES (?, ?, ?, ?, ?, ?)');
+    const allSegs = db.prepare('SELECT id, lecture_id, idx, start_ms, end_ms, text FROM sync_segments ORDER BY lecture_id, idx').all();
+    for (const s of allSegs) {
+      insSeg.run(s.id, s.lecture_id, s.idx, s.start_ms, s.end_ms, normalizeArabic(s.text));
+    }
+    db.exec('COMMIT');
+  } catch (e) {
+    try { db.exec('ROLLBACK'); } catch {}
+    throw e;
   }
 }
 

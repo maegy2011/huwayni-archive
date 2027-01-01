@@ -7,7 +7,9 @@ const {
   db, DATA_DIR, now, uid, getLecture, listLectures, getTextState, getSegments,
   getNotes, getSeries, search, searchSegments, getSetting, setSetting, rebuildSearchIndex,
 } = require('./db');
-const { normalizeArabic, sha256Text } = require('./crypto');
+const {
+  normalizeArabic, sha256Text, loadOrCreateMasterKey, signSession, verifySession, SESSION_TTL_MS,
+} = require('./crypto');
 const nim = require('./nim');
 const pipeline = require('./pipeline');
 const jobQueue = require('./queue');
@@ -17,9 +19,170 @@ const app = express();
 const PORT = Number(process.env.PORT || 3780);
 const UPLOAD_DIR = path.join(DATA_DIR, 'uploads');
 const COVERS_DIR = path.join(DATA_DIR, 'covers');
+const CLIENT_DIST = path.join(__dirname, '..', 'client', 'dist');
+const DATA_REAL = fs.realpathSync(DATA_DIR);
+const MASTER_KEY = loadOrCreateMasterKey(DATA_DIR);
+const SESSION_COOKIE = 'ha_session';
+const MAX_CHUNK_BYTES = 8 * 1024 * 1024;
+const MAX_IMPORT_BYTES = 2 * 1024 * 1024 * 1024;
+const ALLOWED_ORIGIN_HOSTS = new Set(['127.0.0.1:3780', 'localhost:3780', 'mohamedadel.cfd']);
+const MEDIA_MIME = {
+  '.mp3': 'audio/mpeg', '.m4a': 'audio/mp4', '.wav': 'audio/wav', '.ogg': 'audio/ogg',
+  '.opus': 'audio/ogg', '.flac': 'audio/flac', '.aac': 'audio/aac',
+  '.mp4': 'video/mp4', '.webm': 'video/webm', '.mkv': 'video/x-matroska',
+  '.mov': 'video/quicktime', '.avi': 'video/x-msvideo',
+};
 fs.mkdirSync(UPLOAD_DIR, { recursive: true });
 fs.mkdirSync(COVERS_DIR, { recursive: true });
+
+/* ---------- path containment ---------- */
+function isInsideData(abs) {
+  const rel = path.relative(DATA_REAL, abs);
+  return rel !== '' && rel !== '..' && !rel.startsWith('..' + path.sep) && !path.isAbsolute(rel);
+}
+/** Resolve + realpath containment check against DATA_DIR; throws 403 on escape or symlink out. */
+function assertWithinData(target) {
+  const abs = path.resolve(target);
+  if (!isInsideData(abs)) throw Object.assign(new Error('path outside data directory'), { status: 403 });
+  let cur = abs;
+  while (!fs.existsSync(cur)) {
+    const parent = path.dirname(cur);
+    if (parent === cur) break;
+    cur = parent;
+  }
+  const realAncestor = fs.realpathSync(cur);
+  if (realAncestor !== DATA_REAL && !isInsideData(realAncestor))
+    throw Object.assign(new Error('path outside data directory'), { status: 403 });
+  if (cur === abs) {
+    if (!isInsideData(realAncestor)) throw Object.assign(new Error('path outside data directory'), { status: 403 });
+    return realAncestor;
+  }
+  const rebuilt = path.join(realAncestor, path.relative(cur, abs));
+  if (!isInsideData(rebuilt)) throw Object.assign(new Error('path outside data directory'), { status: 403 });
+  return rebuilt;
+}
+function withinDataOrNull(target) {
+  try { return assertWithinData(target); } catch { return null; }
+}
+function mediaMimeFor(file) {
+  return MEDIA_MIME[path.extname(String(file || '')).toLowerCase()] || 'application/octet-stream';
+}
+function clampInt(value, fallback, min, max) {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.min(max, Math.max(min, Math.floor(n)));
+}
+
+/* ---------- signed session cookie & CSRF ---------- */
+function parseCookies(header) {
+  const out = {};
+  for (const part of String(header || '').split(';')) {
+    const i = part.indexOf('=');
+    if (i < 1) continue;
+    const k = part.slice(0, i).trim(), v = part.slice(i + 1).trim();
+    try { out[k] = decodeURIComponent(v); } catch { out[k] = v; }
+  }
+  return out;
+}
+function hasValidSession(req) {
+  return verifySession(parseCookies(req.headers.cookie)[SESSION_COOKIE], MASTER_KEY);
+}
+function isHttpsReq(req) {
+  const proto = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim().toLowerCase();
+  return !!req.secure || proto === 'https';
+}
+function setSessionCookie(req, res) {
+  const parts = [
+    `${SESSION_COOKIE}=${signSession(MASTER_KEY, SESSION_TTL_MS)}`,
+    'Path=/', 'HttpOnly', 'SameSite=Strict',
+    `Max-Age=${Math.floor(SESSION_TTL_MS / 1000)}`,
+  ];
+  if (isHttpsReq(req)) parts.push('Secure');
+  res.setHeader('Set-Cookie', parts.join('; '));
+}
+function clearSessionCookie(req, res) {
+  const parts = [`${SESSION_COOKIE}=`, 'Path=/', 'HttpOnly', 'SameSite=Strict', 'Max-Age=0'];
+  if (isHttpsReq(req)) parts.push('Secure');
+  res.setHeader('Set-Cookie', parts.join('; '));
+}
+
+/* Conservative CSP: allows local bundle + exact hash of inline index.html script (PWA install), never inline eval. */
+function inlineScriptHashes() {
+  try {
+    const html = fs.readFileSync(path.join(CLIENT_DIST, 'index.html'), 'utf8');
+    return [...html.matchAll(/<script(?![^>]*\bsrc=)[^>]*>([\s\S]*?)<\/script>/gi)]
+      .map(m => `'sha256-${crypto.createHash('sha256').update(m[1]).digest('base64')}'`);
+  } catch { return []; }
+}
+let cspCache = { mtime: -1, value: '' };
+function currentCsp() {
+  let mtime = 0;
+  try { mtime = fs.statSync(path.join(CLIENT_DIST, 'index.html')).mtimeMs; } catch {}
+  if (mtime !== cspCache.mtime) {
+    cspCache = {
+      mtime,
+      value: [
+        "default-src 'self'",
+        `script-src 'self' ${inlineScriptHashes().join(' ')}`.trim(),
+        "style-src 'self' 'unsafe-inline'",
+        "img-src 'self' data: blob:",
+        "media-src 'self' blob:",
+        "font-src 'self' data:",
+        "connect-src 'self'",
+        "object-src 'none'",
+        "base-uri 'self'",
+        "frame-ancestors 'self'",
+        "form-action 'self'",
+      ].join('; '),
+    };
+  }
+  return cspCache.value;
+}
+app.use((_req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+  res.setHeader('Referrer-Policy', 'same-origin');
+  res.setHeader('Content-Security-Policy', currentCsp());
+  next();
+});
 app.use(express.json({ limit: '4mb' }));
+app.use((req, res, next) => {
+  if (!req.path.startsWith('/api/') || !['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) return next();
+  const origin = req.headers.origin;
+  if (!origin) return next();
+  let host;
+  try { host = new URL(origin).host; } catch { return res.status(403).json({ error: 'forbidden origin' }); }
+  const reqHost = String(req.headers.host || '');
+  if (host === reqHost || ALLOWED_ORIGIN_HOSTS.has(host) || host === 'mohamedadel.cfd') return next();
+  return res.status(403).json({ error: 'forbidden origin' });
+});
+
+/* In-memory per-IP sliding-window limiter (no new deps). */
+const rateBuckets = new Map();
+function rateLimit(key, max, windowMs) {
+  return (req, res, next) => {
+    const ip = req.ip || req.socket?.remoteAddress || 'unknown';
+    const k = `${key}:${ip}`;
+    const nowMs = Date.now();
+    let hits = (rateBuckets.get(k) || []).filter(t => nowMs - t < windowMs);
+    if (hits.length >= max) {
+      rateBuckets.set(k, hits);
+      res.setHeader('Retry-After', String(Math.max(1, Math.ceil((windowMs - (nowMs - hits[0])) / 1000))));
+      return res.status(429).json({ error: 'too many requests' });
+    }
+    hits.push(nowMs);
+    rateBuckets.set(k, hits);
+    if (rateBuckets.size > 5000) {
+      for (const [bk, arr] of rateBuckets) if (!arr.length || nowMs - arr[arr.length - 1] > windowMs) rateBuckets.delete(bk);
+    }
+    next();
+  };
+}
+const verifyRate = rateLimit('lock-verify', 10, 5 * 60 * 1000);
+const lockRate = rateLimit('settings-lock', 5, 5 * 60 * 1000);
+const aiRate = rateLimit('ai', 20, 60 * 1000);
+const exportRate = rateLimit('archive-export', 5, 60 * 1000);
+const uploadInitRate = rateLimit('upload-init', 60, 60 * 1000);
 
 /* ---------- cover image helpers ---------- */
 const MAX_COVER_BYTES = 20 * 1024 * 1024;
@@ -39,12 +202,13 @@ function saveSheikhCovers(map) { setSetting('sheikh_covers', JSON.stringify(map)
 function sheikhKey(entry) { return entry.key || path.basename(entry.file, path.extname(entry.file)); }
 function sheikhUrl(entry) { return `/api/covers/sheikhs/${sheikhKey(entry)}/image`; }
 function sendImage(res, file) {
-  if (!file || !fs.existsSync(file)) return res.status(404).json({ error: 'image not found' });
-  const ext = path.extname(file).toLowerCase();
+  const safe = withinDataOrNull(file);
+  if (!safe || !fs.existsSync(safe)) return res.status(404).json({ error: 'image not found' });
+  const ext = path.extname(safe).toLowerCase();
   const mime = { '.png': 'image/png', '.jpg': 'image/jpeg', '.webp': 'image/webp', '.gif': 'image/gif' }[ext] || 'application/octet-stream';
   res.setHeader('Content-Type', mime);
   res.setHeader('Cache-Control', 'private, max-age=3600');
-  fs.createReadStream(file).pipe(res);
+  fs.createReadStream(safe).pipe(res);
 }
 
 /** Rebuild a queued/paused task from its job row so pause survives a server restart. */
@@ -89,13 +253,14 @@ function serializeLecture(lec, { full = false } = {}) {
     tags: JSON.parse(lec.tags_json || '[]'),
     playback_prefs: JSON.parse(lec.playback_prefs_json || '{}'),
     silence_gaps: JSON.parse(lec.silence_gaps_json || '[]'),
-    has_audio: !!(lec.audio_path && fs.existsSync(lec.audio_path)),
-    has_original: !!(lec.original_path && fs.existsSync(lec.original_path)),
+    has_audio: !!(withinDataOrNull(lec.audio_path) && fs.existsSync(withinDataOrNull(lec.audio_path))),
+    has_original: !!(withinDataOrNull(lec.original_path) && fs.existsSync(withinDataOrNull(lec.original_path))),
     cover_sheikh: lec.cover_sheikh || '',
-    has_manual_cover: !!(lec.cover_path && fs.existsSync(lec.cover_path)),
+    has_manual_cover: !!(withinDataOrNull(lec.cover_path) && fs.existsSync(withinDataOrNull(lec.cover_path))),
     cover_url: (() => {
-      if (lec.cover_path && fs.existsSync(lec.cover_path)) {
-        const mt = Math.floor(fs.statSync(lec.cover_path).mtimeMs);
+      const cp = withinDataOrNull(lec.cover_path);
+      if (cp && fs.existsSync(cp)) {
+        const mt = Math.floor(fs.statSync(cp).mtimeMs);
         return `/api/lectures/${lec.id}/cover?v=${mt}`;
       }
       const sh = (lec.cover_sheikh || '').trim();
@@ -128,23 +293,29 @@ function confirmed(req, res) {
   }
   return true;
 }
-/** Never touch anything outside DATA_DIR even if a DB path was tampered with. */
+/** Never follow symlinks or touch anything outside DATA_DIR even if a DB path was tampered with. */
 function removeWithinData(target, removed) {
+  let safe;
+  try { safe = assertWithinData(target); } catch { return; }
   const abs = path.resolve(target);
-  if (abs === DATA_DIR || !abs.startsWith(DATA_DIR + path.sep)) return;
-  if (!fs.existsSync(abs)) return;
-  const stat = fs.statSync(abs);
+  if (safe === DATA_REAL || abs === DATA_REAL) return;
+  let stat;
+  try { stat = fs.lstatSync(abs); } catch { return; }
+  if (stat.isSymbolicLink()) return;
   if (stat.isDirectory()) {
     for (const name of fs.readdirSync(abs)) removeWithinData(path.join(abs, name), removed);
     fs.rmdirSync(abs);
   } else {
     fs.unlinkSync(abs);
-    removed.push(path.relative(DATA_DIR, abs));
+    removed.push(path.relative(DATA_REAL, abs));
   }
 }
 
 /* ---------- health & settings ---------- */
-app.get('/api/health', (_req, res) => res.json({ ok: true, app: 'huwayni-archive', time: now(), locked: !!getSetting('lock_hash') }));
+app.get('/api/health', (req, res) => res.json({
+  ok: true, app: 'huwayni-archive', time: now(),
+  locked: !!getSetting('lock_hash'), authenticated: hasValidSession(req),
+}));
 function deriveLock(pass, salt) { return crypto.scryptSync(String(pass), salt, 32).toString('hex'); }
 function lockMatches(stored, pass) {
   const [salt, hash] = String(stored || '').split(':');
@@ -153,20 +324,34 @@ function lockMatches(stored, pass) {
   const actual = Buffer.from(deriveLock(pass, salt), 'hex');
   return actual.length === expected.length && crypto.timingSafeEqual(actual, expected);
 }
-app.put('/api/settings/lock', (req, res) => {
+app.post('/api/lock/verify', verifyRate, (req, res) => {
+  if (!lockMatches(getSetting('lock_hash'), req.body?.passphrase || ''))
+    return res.json({ ok: false });
+  setSessionCookie(req, res);
+  res.json({ ok: true });
+});
+
+/* Auth middleware on all /api/* except health and lock/verify (registered above). */
+app.use('/api', (req, res, next) => {
+  if (getSetting('lock_hash') && !hasValidSession(req))
+    return res.status(401).json({ error: 'unauthorized' });
+  next();
+});
+
+app.put('/api/settings/lock', lockRate, (req, res) => {
+  if (getSetting('lock_hash') && !hasValidSession(req))
+    return res.status(401).json({ error: 'unauthorized' });
   const pass = String(req.body?.passphrase || '');
-  if (pass.length < 4) return res.status(400).json({ error: 'passphrase too short' });
+  if (pass.length < 4 || pass.length > 256) return res.status(400).json({ error: 'passphrase length must be 4-256' });
   const salt = crypto.randomBytes(16).toString('hex');
   setSetting('lock_hash', `${salt}:${deriveLock(pass, salt)}`);
   res.json({ ok: true, locked: true });
 });
-app.post('/api/lock/verify', (req, res) => {
-  res.json({ ok: lockMatches(getSetting('lock_hash'), req.body?.passphrase || '') });
-});
-app.delete('/api/settings/lock', (req, res) => {
+app.delete('/api/settings/lock', lockRate, (req, res) => {
   if (!lockMatches(getSetting('lock_hash'), req.body?.passphrase || ''))
     return res.status(403).json({ error: 'passphrase mismatch' });
   db.prepare("DELETE FROM settings WHERE key='lock_hash'").run();
+  clearSessionCookie(req, res);
   res.json({ ok: true, locked: false });
 });
 app.get('/api/stats', (_req, res) => {
@@ -203,23 +388,23 @@ app.put('/api/nim/model', (req, res) => {
 });
 app.get('/api/nim/models', async (req, res) => {
   try { res.json(await nim.getModels(req.query.refresh === '1')); }
-  catch (e) { res.status(502).json({ error: e.message }); }
+  catch (e) { res.status(502).json({ error: nim.safeError(e) }); }
 });
-app.post('/api/nim/test', async (req, res) => {
+app.post('/api/nim/test', aiRate, async (req, res) => {
   const apiKey = req.body?.api_key ? String(req.body.api_key).trim() : nim.getStoredKey();
   const model = req.body?.model ? String(req.body.model).trim() : nim.getStoredModel();
   res.json(await nim.testConnection(apiKey, model));
 });
 
 /* ---------- resumable upload ---------- */
-app.post('/api/uploads/init', (req, res) => {
+app.post('/api/uploads/init', uploadInitRate, (req, res) => {
   const filename = String(req.body?.filename || 'مادة').slice(0, 255);
   const total_size = Number(req.body?.total_size) || 0;
-  if (total_size <= 0) return res.status(400).json({ error: 'total_size required' });
+  if (total_size <= 0 || !Number.isSafeInteger(total_size)) return res.status(400).json({ error: 'total_size required' });
   const id = uid();
   db.prepare('INSERT INTO uploads (id, filename, total_size, received, status, created_at, updated_at) VALUES (?,?,?,0,\'open\',?,?)')
     .run(id, filename, total_size, now(), now());
-  fs.writeFileSync(path.join(UPLOAD_DIR, `${id}.part`), '');
+  fs.writeFileSync(assertWithinData(path.join(UPLOAD_DIR, `${id}.part`)), '');
   res.json({ id, filename, total_size, received: 0 });
 });
 app.get('/api/uploads/:id', (req, res) => {
@@ -231,15 +416,28 @@ app.put('/api/uploads/:id/chunk', async (req, res) => {
   const up = db.prepare('SELECT * FROM uploads WHERE id=?').get(req.params.id);
   if (!up || up.status !== 'open') return res.status(404).json({ error: 'upload not open' });
   const offset = Number(req.query.offset);
-  const partPath = path.join(UPLOAD_DIR, `${up.id}.part`);
   if (!Number.isInteger(offset) || offset < 0) return res.status(400).json({ error: 'bad offset' });
+  if (offset > up.received) return res.status(400).json({ error: 'offset ahead of received bytes' });
+  if (offset > up.total_size) return res.status(400).json({ error: 'offset exceeds total_size' });
+  let partPath;
+  try { partPath = assertWithinData(path.join(UPLOAD_DIR, `${up.id}.part`)); }
+  catch { return res.status(403).json({ error: 'forbidden path' }); }
   const chunks = [];
   let received = 0;
-  for await (const c of req) { chunks.push(c); received += c.length; }
+  let tooLarge = false;
+  for await (const c of req) {
+    received += c.length;
+    /* Stop buffering immediately on cap breach, but drain the request so the 413 reaches the client. */
+    if (received > MAX_CHUNK_BYTES) { tooLarge = true; continue; }
+    chunks.push(c);
+  }
+  if (tooLarge) return res.status(413).json({ error: 'chunk too large' });
   if (offset + received > up.total_size) return res.status(413).json({ error: 'chunk exceeds total_size' });
-  const fd = fs.openSync(partPath, 'r+');
-  try { fs.writeSync(fd, Buffer.concat(chunks), 0, received, offset); }
-  finally { fs.closeSync(fd); }
+  if (received > 0) {
+    const fd = fs.openSync(partPath, 'r+');
+    try { fs.writeSync(fd, Buffer.concat(chunks), 0, received, offset); }
+    finally { fs.closeSync(fd); }
+  }
   const newReceived = Math.max(up.received, offset + received);
   db.prepare('UPDATE uploads SET received=?, updated_at=? WHERE id=?').run(newReceived, now(), up.id);
   res.json({ id: up.id, received: newReceived, total_size: up.total_size });
@@ -247,32 +445,44 @@ app.put('/api/uploads/:id/chunk', async (req, res) => {
 app.post('/api/uploads/:id/complete', async (req, res) => {
   const up = db.prepare('SELECT * FROM uploads WHERE id=?').get(req.params.id);
   if (!up || up.status !== 'open') return res.status(404).json({ error: 'upload not open' });
-  const partPath = path.join(UPLOAD_DIR, `${up.id}.part`);
+  let partPath;
+  try { partPath = assertWithinData(path.join(UPLOAD_DIR, `${up.id}.part`)); }
+  catch { return res.status(403).json({ error: 'forbidden path' }); }
   if (!fs.existsSync(partPath) || fs.statSync(partPath).size !== up.total_size)
     return res.status(409).json({ error: 'upload incomplete', received: fs.existsSync(partPath) ? fs.statSync(partPath).size : 0 });
+  /* Atomic claim: only one concurrent /complete may turn an open upload into a lecture. */
+  const claim = db.prepare("UPDATE uploads SET status='done', updated_at=? WHERE id=? AND status='open'").run(now(), up.id);
+  if (claim.changes !== 1) return res.status(409).json({ error: 'upload already completed' });
   const lectureId = uid();
-  const ext = path.extname(up.filename).toLowerCase() || '.bin';
-  const mediaDir = path.join(DATA_DIR, 'media', lectureId);
+  const rawExt = path.extname(up.filename).toLowerCase();
+  const ext = MEDIA_MIME[rawExt] ? rawExt : '.bin';
+  /* Derive MIME strictly from the whitelisted extension; never trust client-supplied req.body.mime. */
+  const originalMime = MEDIA_MIME[ext] || '';
+  const mediaDir = assertWithinData(path.join(DATA_DIR, 'media', lectureId));
   fs.mkdirSync(mediaDir, { recursive: true });
-  const originalPath = path.join(mediaDir, `original${ext}`);
-  fs.renameSync(partPath, originalPath);
-  db.prepare('UPDATE uploads SET status=\'done\', updated_at=? WHERE id=?').run(now(), up.id);
-  const title = String(req.body?.title || '').trim();
-  const ts = now();
-  db.prepare(`INSERT INTO lectures (id, title, description, category, tags_json, media_state,
-    original_path, original_mime, duration_sec, last_position_sec, created_at, updated_at)
-    VALUES (?, ?, '', '', '[]', 'full', ?, ?, 0, 0, ?, ?)`)
-    .run(lectureId, title || path.basename(up.filename, ext), originalPath, req.body?.mime || '', ts, ts);
-  const jobId = pipeline.makeJob(lectureId, 'transcribe');
-  res.json({ lectureId, jobId, status: 'processing' });
-  enqueueJob(jobId)
-    .then(() => rebuildSearchIndex())
-    .catch(err => console.error('pipeline error', lectureId, err.message));
+  const originalPath = assertWithinData(path.join(mediaDir, `original${ext}`));
+  try {
+    fs.renameSync(partPath, originalPath);
+    const title = String(req.body?.title || '').trim();
+    const ts = now();
+    db.prepare(`INSERT INTO lectures (id, title, description, category, tags_json, media_state,
+      original_path, original_mime, duration_sec, last_position_sec, created_at, updated_at)
+      VALUES (?, ?, '', '', '[]', 'full', ?, ?, 0, 0, ?, ?)`)
+      .run(lectureId, title || path.basename(up.filename, ext), originalPath, originalMime, ts, ts);
+    const jobId = pipeline.makeJob(lectureId, 'transcribe');
+    res.json({ lectureId, jobId, status: 'processing' });
+    enqueueJob(jobId)
+      .then(() => rebuildSearchIndex())
+      .catch(err => console.error('pipeline error', lectureId, err.message));
+  } catch (e) {
+    db.prepare("UPDATE uploads SET status='open' WHERE id=?").run(up.id);
+    throw e;
+  }
 });
 app.delete('/api/uploads/:id', (req, res) => {
   const up = db.prepare('SELECT * FROM uploads WHERE id=?').get(req.params.id);
   if (!up) return res.status(404).json({ error: 'not found' });
-  try { fs.unlinkSync(path.join(UPLOAD_DIR, `${up.id}.part`)); } catch {}
+  try { fs.unlinkSync(assertWithinData(path.join(UPLOAD_DIR, `${up.id}.part`))); } catch {}
   db.prepare("UPDATE uploads SET status='cancelled', updated_at=? WHERE id=?").run(now(), up.id);
   res.json({ ok: true });
 });
@@ -324,7 +534,7 @@ app.post('/api/covers/sheikhs', express.raw({ type: '*/*', limit: String(MAX_COV
   /* Never delete a sheikh image just because no lecture references it (or after replacement);
      its file is removed only when the sheikh record itself is deleted. */
   const file = `sheikh-${uid()}${type[1]}`;
-  fs.writeFileSync(path.join(COVERS_DIR, file), req.body);
+  fs.writeFileSync(assertWithinData(path.join(COVERS_DIR, file)), req.body);
   const key = path.basename(file, path.extname(file));
   map[name] = { file, key, mime: type[0] };
   saveSheikhCovers(map);
@@ -345,7 +555,7 @@ app.delete('/api/covers/sheikhs/:key', (req, res) => {
   const file = map[name].file;
   delete map[name];
   saveSheikhCovers(map);
-  try { fs.unlinkSync(path.join(COVERS_DIR, path.basename(file))); } catch {}
+  removeWithinData(path.join(COVERS_DIR, path.basename(file)), []);
   db.prepare("UPDATE lectures SET cover_sheikh='' WHERE cover_sheikh=?").run(name);
   res.json({ ok: true });
 });
@@ -364,25 +574,29 @@ app.put('/api/lectures/:id/cover', express.raw({ type: '*/*', limit: String(MAX_
   const type = imageType(req.body);
   if (!type) return res.status(400).json({ error: 'صيغة الصورة غير مدعومة (PNG/JPEG/WebP/GIF)' });
   if (req.body.length > MAX_COVER_BYTES) return res.status(413).json({ error: 'حجم الصورة كبير جداً' });
-  if (lec.cover_path) { try { fs.unlinkSync(lec.cover_path); } catch {} }
-  const file = path.join(COVERS_DIR, `lec-${lec.id}-${uid()}${type[1]}`);
+  const oldCover = lec.cover_path;
+  const file = assertWithinData(path.join(COVERS_DIR, `lec-${lec.id}-${uid()}${type[1]}`));
   fs.writeFileSync(file, req.body);
   db.prepare('UPDATE lectures SET cover_path=?, updated_at=? WHERE id=?').run(file, now(), lec.id);
+  if (oldCover) removeWithinData(oldCover, []);
   res.json(serializeLecture(getLecture(lec.id)));
 });
 app.delete('/api/lectures/:id/cover', (req, res) => {
   if (!confirmed(req, res)) return;
   const lec = getLecture(req.params.id);
   if (!lec) return res.status(404).json({ error: 'not found' });
-  if (lec.cover_path) { try { fs.unlinkSync(lec.cover_path); } catch {} }
   db.prepare('UPDATE lectures SET cover_path=NULL, updated_at=? WHERE id=?').run(now(), lec.id);
+  if (lec.cover_path) removeWithinData(lec.cover_path, []);
   res.json(serializeLecture(getLecture(lec.id)));
 });
 app.delete('/api/lectures/:id', (req, res) => {
   if (!confirmed(req, res)) return;
   const lec = getLecture(req.params.id);
   if (!lec) return res.status(404).json({ error: 'not found' });
-  /* Cancel a queued/running ASR job for this lecture before removing its files. */
+  /* Stop queued/running/paused ASR jobs for this lecture first so an in-flight pipeline
+     cannot recreate media/transcript files after deletion. */
+  for (const { id: jobId } of db.prepare("SELECT id FROM jobs WHERE lecture_id=? AND status IN ('queued','running','paused')").all(lec.id))
+    jobQueue.stop(jobId);
   db.prepare("UPDATE jobs SET status='error', error='lecture deleted', updated_at=? WHERE lecture_id=? AND status IN ('queued','running')")
     .run(now(), lec.id);
   const removed = [];
@@ -419,38 +633,61 @@ app.post('/api/lectures/:id/media-state', (req, res) => {
   if (!lec) return res.status(404).json({ error: 'not found' });
   const state = String(req.body?.media_state || '');
   if (!['full', 'audio_only', 'text_only'].includes(state)) return res.status(400).json({ error: 'bad media_state' });
-  const mediaDir = path.join(DATA_DIR, 'media', lec.id);
   let original = lec.original_path, audio = lec.audio_path;
-  if (state === 'audio_only' && lec.original_path && fs.existsSync(lec.original_path)) {
-    fs.unlinkSync(lec.original_path); original = null;
-  }
+  const stale = [];
+  if (state === 'audio_only' && original) { stale.push(original); original = null; }
   if (state === 'text_only') {
-    if (lec.original_path && fs.existsSync(lec.original_path)) fs.unlinkSync(lec.original_path);
-    if (lec.audio_path && fs.existsSync(lec.audio_path)) fs.unlinkSync(lec.audio_path);
+    if (original) stale.push(original);
+    if (audio) stale.push(audio);
     original = null; audio = null;
   }
+  /* Update DB first, then unlink old files best-effort with containment. */
   db.prepare('UPDATE lectures SET media_state=?, original_path=?, audio_path=?, updated_at=? WHERE id=?')
     .run(state, original, audio, now(), lec.id);
+  for (const p of stale) removeWithinData(p, []);
   res.json(serializeLecture(getLecture(lec.id)));
 });
 app.get('/api/lectures/:id/media', (req, res) => {
   const lec = getLecture(req.params.id);
   if (!lec) return res.status(404).json({ error: 'not found' });
   const wantAudio = req.query.kind === 'audio' || lec.media_state === 'audio_only';
-  const file = lec.media_state === 'text_only' ? null : (wantAudio ? lec.audio_path : (lec.original_path || lec.audio_path));
+  const raw = lec.media_state === 'text_only' ? null : (wantAudio ? lec.audio_path : (lec.original_path || lec.audio_path));
+  const file = withinDataOrNull(raw);
   if (!file || !fs.existsSync(file)) return res.status(404).json({ error: 'media unavailable' });
   const size = fs.statSync(file).size;
-  const mime = file.endsWith('.opus') ? 'audio/ogg' :
-    (req.headers.range ? 'application/octet-stream' : (lec.original_mime || 'application/octet-stream'));
+  /* Always derive Content-Type from the extension; never echo stored original_mime. */
+  const mime = mediaMimeFor(file);
+  const disposition = `attachment; filename="media${path.extname(file).toLowerCase()}"; filename*=UTF-8''${encodeURIComponent(path.basename(file))}`;
   const range = req.headers.range;
   if (range) {
-    const m = /bytes=(\d+)-(\d*)/.exec(range);
-    const start = Number(m?.[1] || 0), end = m?.[2] ? Math.min(Number(m[2]), size - 1) : size - 1;
+    const m = /^bytes=(\d*)-(\d*)$/.exec(String(range).trim());
+    let start, end;
+    if (!m || (!m[1] && !m[2])) {
+      return res.status(416).set({ 'Content-Range': `bytes */${size}`, 'Accept-Ranges': 'bytes' })
+        .json({ error: 'range not satisfiable' });
+    }
+    if (!m[1]) {
+      const suffix = Number(m[2]);
+      if (!Number.isSafeInteger(suffix) || suffix <= 0 || size === 0)
+        return res.status(416).set({ 'Content-Range': `bytes */${size}`, 'Accept-Ranges': 'bytes' })
+          .json({ error: 'range not satisfiable' });
+      start = Math.max(0, size - suffix);
+      end = size - 1;
+    } else {
+      start = Number(m[1]);
+      end = m[2] ? Number(m[2]) : size - 1;
+    }
+    if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start > end || start >= size || size === 0)
+      return res.status(416).set({ 'Content-Range': `bytes */${size}`, 'Accept-Ranges': 'bytes' })
+        .json({ error: 'range not satisfiable' });
+    end = Math.min(end, size - 1);
     res.writeHead(206, { 'Content-Range': `bytes ${start}-${end}/${size}`,
-      'Accept-Ranges': 'bytes', 'Content-Length': end - start + 1, 'Content-Type': mime });
+      'Accept-Ranges': 'bytes', 'Content-Length': end - start + 1, 'Content-Type': mime,
+      'Content-Disposition': disposition });
     fs.createReadStream(file, { start, end }).pipe(res);
   } else {
-    res.writeHead(200, { 'Content-Length': size, 'Accept-Ranges': 'bytes', 'Content-Type': mime });
+    res.writeHead(200, { 'Content-Length': size, 'Accept-Ranges': 'bytes', 'Content-Type': mime,
+      'Content-Disposition': disposition });
     fs.createReadStream(file).pipe(res);
   }
 });
@@ -509,7 +746,7 @@ app.post('/api/lectures/:id/retranscribe', (req, res) => {
     res.status(202).json({ jobId });
   } catch (e) { res.status(400).json({ error: e.message }); }
 });
-app.post('/api/lectures/:id/ai/format', async (req, res) => {
+app.post('/api/lectures/:id/ai/format', aiRate, async (req, res) => {
   try {
     const ts = getTextState(req.params.id);
     const r = await nim.suggestFormat(ts.raw_text);
@@ -518,14 +755,14 @@ app.post('/api/lectures/:id/ai/format', async (req, res) => {
       rebuildSearchIndex();
     }
     res.json(r);
-  } catch (e) { res.status(502).json({ error: e.message }); }
+  } catch (e) { res.status(502).json({ error: nim.safeError(e) }); }
 });
-app.post('/api/lectures/:id/ai/metadata', async (req, res) => {
+app.post('/api/lectures/:id/ai/metadata', aiRate, async (req, res) => {
   try {
     const lec = getLecture(req.params.id);
     const r = await nim.suggestMetadata({ filename: path.basename(lec.original_path || ''), text: getTextState(lec.id).raw_text.slice(0, 4000) });
     res.json(r);
-  } catch (e) { res.status(502).json({ error: e.message }); }
+  } catch (e) { res.status(502).json({ error: nim.safeError(e) }); }
 });
 
 /* ---------- notes ---------- */
@@ -570,7 +807,7 @@ app.delete('/api/notes/:id', (req, res) => {
   exporters.writeSyncFiles(n.lecture_id);
   res.json({ ok: true });
 });
-app.post('/api/notes/:id/suggest', async (req, res) => {
+app.post('/api/notes/:id/suggest', aiRate, async (req, res) => {
   try {
     const n = db.prepare('SELECT * FROM notes WHERE id=?').get(req.params.id);
     if (!n) return res.status(404).json({ error: 'not found' });
@@ -584,7 +821,7 @@ app.post('/api/notes/:id/suggest', async (req, res) => {
       rebuildSearchIndex(); exporters.writeSyncFiles(n.lecture_id);
     }
     res.json(r);
-  } catch (e) { res.status(502).json({ error: e.message }); }
+  } catch (e) { res.status(502).json({ error: nim.safeError(e) }); }
 });
 
 /* ---------- series ---------- */
@@ -680,8 +917,10 @@ app.get('/api/search', (req, res) => {
   });
 });
 app.get('/api/search/windows', (req, res) => {
-  const segs = searchSegments(req.query.q, { limit: Number(req.query.limit) || 40 });
-  const windows = buildWindows(segs).slice(0, Number(req.query.top) || 12).map(w => ({
+  const limit = clampInt(req.query.limit, 40, 1, 100);
+  const top = clampInt(req.query.top, 12, 1, 30);
+  const segs = searchSegments(req.query.q, { limit });
+  const windows = buildWindows(segs).slice(0, top).map(w => ({
     ...w, start_sec: +(w.start_ms / 1000).toFixed(3), end_sec: +(w.end_ms / 1000).toFixed(3),
   }));
   res.json({ windows });
@@ -739,35 +978,66 @@ app.get('/api/jobs/:id', (req, res) => {
   try { result_json = job.result_json ? JSON.parse(job.result_json) : null; } catch {}
   res.json({ ...job, result_json });
 });
-app.get('/api/archive/export', async (_req, res) => {
+app.get('/api/archive/export', exportRate, async (_req, res) => {
   try {
     const out = path.join(exporters.BACKUPS_DIR, `huwayni-archive-${new Date().toISOString().slice(0, 10)}.zip`);
     await exporters.exportArchiveZip(out);
     res.setHeader('Content-Type', 'application/zip');
     res.setHeader('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(path.basename(out))}`);
     fs.createReadStream(out).pipe(res);
-  } catch (e) { res.status(500).json({ error: e.message }); }
+  } catch (e) { console.error('archive export error:', e.message); res.status(500).json({ error: 'internal error' }); }
 });
 app.post('/api/archive/import', async (req, res) => {
-  const tmp = path.join(DATA_DIR, `import-${Date.now()}.zip`);
+  const mode = req.query.mode === 'replace' ? 'replace' : 'merge';
+  if (mode === 'replace' && !confirmed(req, res)) return;
+  const tmp = assertWithinData(path.join(DATA_DIR, `import-${Date.now()}-${uid()}.zip`));
   try {
+    let total = 0;
     await new Promise((resolve, reject) => {
+      let settled = false;
       const out = fs.createWriteStream(tmp);
-      req.pipe(out);
-      out.on('finish', resolve); out.on('error', reject); req.on('error', reject);
+      let tooLarge = false;
+      const fail = (err) => {
+        if (settled) return;
+        settled = true;
+        out.destroy();
+        reject(err);
+      };
+      req.on('data', c => {
+        total += c.length;
+        if (total > MAX_IMPORT_BYTES) { tooLarge = true; return; }
+        if (!tooLarge && !out.write(c)) req.pause();
+      });
+      out.on('drain', () => req.resume());
+      req.on('end', () => {
+        if (settled) return;
+        settled = true;
+        out.end(() => tooLarge ? reject(Object.assign(new Error('archive too large'), { status: 413 })) : resolve());
+      });
+      out.on('error', fail);
+      req.on('error', fail);
     });
-    const result = await exporters.importArchiveZip(tmp, req.query.mode === 'replace' ? 'replace' : 'merge');
+    const fd = fs.openSync(tmp, 'r');
+    const magic = Buffer.alloc(4);
+    try { fs.readSync(fd, magic, 0, 4, 0); } finally { fs.closeSync(fd); }
+    if (!magic.equals(Buffer.from([0x50, 0x4b, 0x03, 0x04])) && !magic.equals(Buffer.from([0x50, 0x4b, 0x05, 0x06])))
+      return res.status(400).json({ error: 'invalid ZIP archive' });
+    const result = await exporters.importArchiveZip(tmp, mode);
     res.json(result);
-  } catch (e) { res.status(400).json({ error: e.message }); }
+  } catch (e) { res.status(e.status || 400).json({ error: e.message }); }
   finally { try { fs.unlinkSync(tmp); } catch {} }
 });
 
 /* static client */
-const CLIENT_DIST = path.join(__dirname, '..', 'client', 'dist');
 if (fs.existsSync(CLIENT_DIST)) app.use(express.static(CLIENT_DIST));
-app.use((err, _req, res, _next) => {
-  console.error('API error:', err.message);
-  res.status(500).json({ error: err.message || 'internal error' });
+app.use((err, req, res, _next) => {
+  const status = err.status || err.statusCode || (err.type === 'entity.too.large' ? 413 : 500);
+  if (status >= 500) console.error('API error:', err.stack || err.message);
+  else console.error('API request error:', req.method, req.path, err.message);
+  const message = status === 413 ? 'payload too large'
+    : status < 500 ? (err.message || 'bad request')
+    : 'internal error';
+  res.status(status).json({ error: message });
 });
 
 /* Boot recovery (async, non-blocking): clear stale jobs, repair media metadata, rebuild FTS5. */
@@ -784,7 +1054,7 @@ app.use((err, _req, res, _next) => {
   }
   const missingDuration = db.prepare('SELECT * FROM lectures WHERE duration_sec = 0 OR duration_sec IS NULL').all();
   for (const lec of missingDuration) {
-    const src = (lec.audio_path && fs.existsSync(lec.audio_path)) ? lec.audio_path : lec.original_path;
+    const src = withinDataOrNull((lec.audio_path && withinDataOrNull(lec.audio_path)) ? lec.audio_path : lec.original_path);
     if (!src || !fs.existsSync(src)) continue;
     const dur = await pipeline.ffprobeDuration(src);
     if (dur > 0) db.prepare('UPDATE lectures SET duration_sec=?, updated_at=? WHERE id=?').run(dur, ts, lec.id);
