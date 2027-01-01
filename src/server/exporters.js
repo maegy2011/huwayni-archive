@@ -532,7 +532,9 @@ async function importArchiveZip(zipPath, mode = 'merge') {
     const tables = ['lectures', 'text_state', 'text_revisions', 'sync_segments', 'sync_revisions',
       'notes', 'series', 'series_items', 'settings'];
     for (const t of tables) {
-      const rows = src.prepare(`SELECT * FROM ${t}`).all();
+      /* Never let an imported archive set or overwrite the local passphrase lock. */
+      const rows = src.prepare(`SELECT * FROM ${t}`).all()
+        .filter(r => !(t === 'settings' && r.key === 'lock_hash'));
       const cols = Object.keys(rows[0] || {});
       if (!cols.length) continue;
       const stmt = db.prepare(`INSERT OR ${mode === 'replace' ? 'REPLACE' : 'IGNORE'} INTO ${t} (${cols.join(',')}) VALUES (${cols.map(() => '?').join(',')})`);

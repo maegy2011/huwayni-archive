@@ -3,9 +3,9 @@
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](LICENSE)
 [![Arabic](https://img.shields.io/badge/العربية-أولاً-5f8a66)](README.md)
 [![Live](https://img.shields.io/badge/live-mohamedadel.cfd%2FAlHuwainiArchive-c59a54)](https://mohamedadel.cfd/AlHuwainiArchive/)
-[![Version](https://img.shields.io/badge/version-1.2.2-c59a54)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-1.2.3-c59a54)](CHANGELOG.md)
 
-Local-first, mobile-first Arabic lecture & khutba archive (v1.2.2): verbatim on-device
+Local-first, mobile-first Arabic lecture & khutba archive (v1.2.3): verbatim on-device
 TinyASR transcription with calibrated sentence reassembly, parallel upload/transcription
 queue, protected AI formatting, timestamped notes, notebook-roll synced playback,
 searchable library, and portable export/import.

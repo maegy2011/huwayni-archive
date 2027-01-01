@@ -138,6 +138,10 @@ try { db.exec('ALTER TABLE jobs ADD COLUMN resume_json TEXT'); } catch {}
 
 const now = () => new Date().toISOString();
 const uid = () => crypto.randomUUID();
+const parseTags = (s) => {
+  try { const v = JSON.parse(s || '[]'); return Array.isArray(v) ? v : []; } catch { return []; }
+};
+const likePattern = (norm) => `%${String(norm).replace(/[\\%_]/g, '\\$&')}%`;
 
 function getSetting(key, fallback = '') {
   const row = db.prepare('SELECT value FROM settings WHERE key = ?').get(key);
@@ -183,12 +187,12 @@ function rebuildSearchIndex() {
       const ts = getTextState(l.id);
       const body = ts.approved_text || ts.formatted_text || ts.raw_text || getSegments(l.id).map(s => s.text).join(' ');
       insLec.run(l.rowid, normalizeArabic(l.title), normalizeArabic(l.description),
-        normalizeArabic(JSON.parse(l.tags_json || '[]').join(' ')), normalizeArabic(body));
+        normalizeArabic(parseTags(l.tags_json).join(' ')), normalizeArabic(body));
     }
     const notes = db.prepare('SELECT rowid, title, description, tags_json, category FROM notes').all();
     const insNote = db.prepare('INSERT INTO fts_notes (rowid, title, description, tags, category, body) VALUES (?, ?, ?, ?, ?, ?)');
     for (const n of notes) {
-      const tags = normalizeArabic(JSON.parse(n.tags_json || '[]').join(' '));
+      const tags = normalizeArabic(parseTags(n.tags_json).join(' '));
       const desc = normalizeArabic(n.description);
       insNote.run(n.rowid, normalizeArabic(n.title), desc, tags, normalizeArabic(n.category),
         [n.title, n.description, tags, n.category].filter(Boolean).join(' ').normalize('NFC'));
@@ -213,7 +217,7 @@ function searchSegments(q, { limit = 30 } = {}) {
   if (!raw) return [];
   const norm = normalizeArabic(raw);
   const term = norm.replace(/["'*]/g, ' ').trim();
-  const like = `%${norm}%`;
+  const like = likePattern(norm);
   const base = `SELECT f.rowid AS segment_id, f.lecture_id, l.title AS lecture_title,
     f.idx, f.start_ms, f.end_ms, s.text, bm25(fts_segments, 0, 0, 0, 0, 1.0) AS rank
     FROM fts_segments f JOIN sync_segments s ON s.id = f.rowid
@@ -223,7 +227,7 @@ function searchSegments(q, { limit = 30 } = {}) {
     rows = db.prepare(`${base} WHERE fts_segments MATCH ? ORDER BY rank LIMIT ?`).all(`"${term}"`, limit);
   }
   if (!rows.length) {
-    rows = db.prepare(`${base} WHERE normalize_ar(s.text) LIKE ? ORDER BY f.lecture_id, f.idx LIMIT ?`)
+    rows = db.prepare(`${base} WHERE normalize_ar(s.text) LIKE ? ESCAPE '\\' ORDER BY f.lecture_id, f.idx LIMIT ?`)
       .all(like, limit);
     rows = rows.map(r => ({ ...r, rank: 0 }));
   }
@@ -239,7 +243,7 @@ function search(q, { type = 'all', limit = 60 } = {}) {
   if (!raw) return { lectures: [], notes: [] };
   const norm = normalizeArabic(raw);
   const term = norm.replace(/["'*]/g, ' ').trim();
-  const like = `%${norm}%`;
+  const like = likePattern(norm);
   let lectures = [];
   let notes = [];
   if (type === 'all' || type === 'lectures') {
@@ -250,7 +254,7 @@ function search(q, { type = 'all', limit = 60 } = {}) {
     }
     if (!lectures.length) {
       lectures = db.prepare(`SELECT l.*, substr(l.description, 1, 120) AS snippet FROM lectures l
-        WHERE normalize_ar(l.title) LIKE ? OR normalize_ar(l.description) LIKE ? LIMIT ?`)
+        WHERE normalize_ar(l.title) LIKE ? ESCAPE '\\' OR normalize_ar(l.description) LIKE ? ESCAPE '\\' LIMIT ?`)
         .all(like, like, limit);
     }
   }
@@ -262,7 +266,7 @@ function search(q, { type = 'all', limit = 60 } = {}) {
     }
     if (!notes.length) {
       notes = db.prepare(`SELECT n.*, n.description AS snippet FROM notes n
-        WHERE normalize_ar(n.title) LIKE ? OR normalize_ar(n.description) LIKE ? LIMIT ?`).all(like, like, limit);
+        WHERE normalize_ar(n.title) LIKE ? ESCAPE '\\' OR normalize_ar(n.description) LIKE ? ESCAPE '\\' LIMIT ?`).all(like, like, limit);
     }
   }
   return { lectures, notes };

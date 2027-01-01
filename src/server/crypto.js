@@ -100,14 +100,15 @@ function maskSecret(secret) {
 
 const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 
-/** HMAC-signed, expiring session token bound to the local master key. */
-function signSession(key, ttlMs = SESSION_TTL_MS) {
-  const payload = Buffer.from(JSON.stringify({ v: 1, exp: Date.now() + ttlMs })).toString('base64url');
+/** HMAC-signed, expiring session token bound to the master key and a lock epoch.
+ *  Changing the passphrase changes the epoch, revoking all previously issued cookies. */
+function signSession(key, ttlMs = SESSION_TTL_MS, epoch = '') {
+  const payload = Buffer.from(JSON.stringify({ v: 1, exp: Date.now() + ttlMs, e: String(epoch || '') })).toString('base64url');
   const sig = crypto.createHmac('sha256', key).update(payload).digest('base64url');
   return `${payload}.${sig}`;
 }
 
-function verifySession(token, key) {
+function verifySession(token, key, epoch = '') {
   if (typeof token !== 'string') return false;
   const parts = token.split('.');
   if (parts.length !== 2 || !parts[0] || !parts[1]) return false;
@@ -120,7 +121,7 @@ function verifySession(token, key) {
   if (actual.length !== expected.length || !crypto.timingSafeEqual(actual, expected)) return false;
   try {
     const data = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'));
-    return data.v === 1 && Number.isFinite(data.exp) && data.exp > Date.now();
+    return data.v === 1 && Number.isFinite(data.exp) && data.exp > Date.now() && data.e === String(epoch || '');
   } catch { return false; }
 }
 

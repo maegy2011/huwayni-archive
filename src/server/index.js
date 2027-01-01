@@ -89,8 +89,12 @@ function parseCookies(header) {
   }
   return out;
 }
+function lockEpoch() {
+  /* Salt prefix from lock_hash rotates on every passphrase change/unlock/re-lock. */
+  return String(getSetting('lock_hash', '') || '').slice(0, 32);
+}
 function hasValidSession(req) {
-  return verifySession(parseCookies(req.headers.cookie)[SESSION_COOKIE], MASTER_KEY);
+  return verifySession(parseCookies(req.headers.cookie)[SESSION_COOKIE], MASTER_KEY, lockEpoch());
 }
 function isHttpsReq(req) {
   const proto = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim().toLowerCase();
@@ -98,12 +102,17 @@ function isHttpsReq(req) {
 }
 function setSessionCookie(req, res) {
   const parts = [
-    `${SESSION_COOKIE}=${signSession(MASTER_KEY, SESSION_TTL_MS)}`,
+    `${SESSION_COOKIE}=${signSession(MASTER_KEY, SESSION_TTL_MS, lockEpoch())}`,
     'Path=/', 'HttpOnly', 'SameSite=Strict',
     `Max-Age=${Math.floor(SESSION_TTL_MS / 1000)}`,
   ];
   if (isHttpsReq(req)) parts.push('Secure');
   res.setHeader('Set-Cookie', parts.join('; '));
+}
+function rotateSessionCookie(req, res) {
+  /* Issue a cookie for the new lock epoch (or clear it when unlocking). */
+  if (getSetting('lock_hash')) setSessionCookie(req, res);
+  else clearSessionCookie(req, res);
 }
 function clearSessionCookie(req, res) {
   const parts = [`${SESSION_COOKIE}=`, 'Path=/', 'HttpOnly', 'SameSite=Strict', 'Max-Age=0'];
@@ -254,7 +263,7 @@ function serializeLecture(lec, { full = false } = {}) {
     segment_count: segmentCount,
     job: progress.job,
     transcript_status: progress.transcript_status,
-    tags: JSON.parse(lec.tags_json || '[]'),
+    tags: Array.isArray(JSON.parse(lec.tags_json || '[]')) ? JSON.parse(lec.tags_json || '[]') : [],
     playback_prefs: JSON.parse(lec.playback_prefs_json || '{}'),
     silence_gaps: JSON.parse(lec.silence_gaps_json || '[]'),
     has_audio: !!(withinDataOrNull(lec.audio_path) && fs.existsSync(withinDataOrNull(lec.audio_path))),
@@ -287,7 +296,8 @@ function serializeLecture(lec, { full = false } = {}) {
   return out;
 }
 function serializeNote(n) {
-  const out = { ...n, tags: JSON.parse(n.tags_json || '[]') };
+  const parsed = JSON.parse(n.tags_json || '[]');
+  const out = { ...n, tags: Array.isArray(parsed) ? parsed : [] };
   delete out.tags_json;
   return out;
 }
@@ -352,6 +362,7 @@ app.put('/api/settings/lock', lockRate, (req, res) => {
   if (pass.length < 4 || pass.length > 256) return res.status(400).json({ error: 'passphrase length must be 4-256' });
   const salt = crypto.randomBytes(16).toString('hex');
   setSetting('lock_hash', `${salt}:${deriveLock(pass, salt)}`);
+  rotateSessionCookie(req, res);
   res.json({ ok: true, locked: true });
 });
 app.delete('/api/settings/lock', lockRate, (req, res) => {
@@ -519,7 +530,7 @@ app.patch('/api/lectures/:id', (req, res) => {
   const sheikh = cover_sheikh === undefined ? (lec.cover_sheikh || '') : String(cover_sheikh).trim();
   db.prepare('UPDATE lectures SET title=?, description=?, category=?, tags_json=?, cover_sheikh=?, updated_at=? WHERE id=?')
     .run(title ?? lec.title, description ?? lec.description, category ?? lec.category,
-      JSON.stringify(tags ?? JSON.parse(lec.tags_json || '[]')), sheikh, now(), lec.id);
+      JSON.stringify(Array.isArray(tags) ? tags : JSON.parse(lec.tags_json || '[]')), sheikh, now(), lec.id);
   rebuildSearchIndex();
   res.json(serializeLecture(getLecture(lec.id)));
 });
