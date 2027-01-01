@@ -47,6 +47,17 @@ function isSymlinkEntry(entry) {
   return (((entry.externalFileAttributes >>> 16) & 0o170000) === 0o120000);
 }
 
+/** Re-anchor imported DB media paths to the target DATA_DIR (archives carry source absolute paths). */
+function remapImportedMediaPath(p) {
+  if (!p || typeof p !== 'string') return p;
+  const m = /(?:^|\/)(media|covers|exports)\/(.+)$/.exec(p.replace(/\\/g, '/'));
+  if (!m) return p;
+  let candidate;
+  try { candidate = resolveArchiveRel(`${m[1]}/${m[2]}`); } catch { return p; }
+  if (fs.existsSync(candidate) || (path.isAbsolute(p) && !p.startsWith(DATA_REAL + path.sep))) return candidate;
+  return p;
+}
+
 function toSrtTime(ms) {
   const h = Math.floor(ms / 3600000), m = Math.floor((ms % 3600000) / 60000),
     s = Math.floor((ms % 60000) / 1000), x = Math.floor(ms % 1000);
@@ -525,7 +536,14 @@ async function importArchiveZip(zipPath, mode = 'merge') {
       const cols = Object.keys(rows[0] || {});
       if (!cols.length) continue;
       const stmt = db.prepare(`INSERT OR ${mode === 'replace' ? 'REPLACE' : 'IGNORE'} INTO ${t} (${cols.join(',')}) VALUES (${cols.map(() => '?').join(',')})`);
-      for (const r of rows) stmt.run(...cols.map(c => r[c]));
+      for (const r of rows) {
+        if (t === 'lectures') {
+          for (const key of ['original_path', 'audio_path', 'cover_path']) {
+            if (r[key]) r[key] = remapImportedMediaPath(r[key]);
+          }
+        }
+        stmt.run(...cols.map(c => r[c]));
+      }
     }
     src.close();
     fs.unlinkSync(tmpDb);

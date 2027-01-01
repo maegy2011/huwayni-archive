@@ -3,14 +3,14 @@
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](LICENSE)
 [![Arabic](https://img.shields.io/badge/العربية-أولاً-5f8a66)](README.md)
 [![Live](https://img.shields.io/badge/live-mohamedadel.cfd%2FAlHuwainiArchive-c59a54)](https://mohamedadel.cfd/AlHuwainiArchive/)
-[![Version](https://img.shields.io/badge/version-1.2.0-c59a54)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-1.2.1-c59a54)](CHANGELOG.md)
 
-Local-first, mobile-first Arabic lecture & khutba archive (v1.2.0): verbatim on-device
+Local-first, mobile-first Arabic lecture & khutba archive (v1.2.1): verbatim on-device
 TinyASR transcription with calibrated sentence reassembly, parallel upload/transcription
 queue, protected AI formatting, timestamped notes, notebook-roll synced playback,
 searchable library, and portable export/import.
 
-**Security (v1.2.0):** when the local passphrase lock is enabled, all `/api/*`
+**Security (v1.2.x):** when the local passphrase lock is enabled, all `/api/*`
 routes require a signed HttpOnly `SameSite=Strict` session cookie obtained from
 `/api/lock/verify`; the lock is a real server-side gate, not just a UI screen.
 If deployed behind a public reverse proxy, keep HTTPS termination and restrict

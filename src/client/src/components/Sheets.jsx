@@ -268,8 +268,8 @@ export function RetranscribeSheet({ lecture, onClose, onToast, onSaved }) {
       <div className="sheet-body">
         <p className="small muted" style={{ marginBlockEnd: 12 }}>يعيد TinyASR على النطاق المحدد من الصوت الأصلي فقط، ثم يعرض المقترح قبل التطبيق.</p>
         <div className="row wrap" style={{ marginBlockEnd: 12, gap: 6 }}>
-          <button className={`chip ${mode === 'range' ? 'active' : ''}`} onClick={() => { setMode('range'); setProposal(null); }}>مقطع محدد (من ← إلى)</button>
-          <button className={`chip ${mode === 'to_end' ? 'active' : ''}`} onClick={() => { setMode('to_end'); setProposal(null); }}>من ثانية حتى النهاية</button>
+          <button className={`chip ${mode === 'range' ? 'active' : ''}`} style={{ minHeight: 44 }} onClick={() => { setMode('range'); setProposal(null); }}>مقطع محدد (من ← إلى)</button>
+          <button className={`chip ${mode === 'to_end' ? 'active' : ''}`} style={{ minHeight: 44 }} onClick={() => { setMode('to_end'); setProposal(null); }}>من ثانية حتى النهاية</button>
         </div>
         <div className="row wrap">
           <div className="field" style={{ margin: 0, flex: '1 1 96px' }}><label>من (ثانية)</label><input type="number" min="0" step="0.5" value={start} onChange={e => { setStart(e.target.value); setProposal(null); }} /></div>
@@ -453,7 +453,7 @@ export function CoverSheet({ lecture, onClose, onSaved, onToast }) {
 
         <h3 className="small" style={{ marginBlock: '18px 8px' }}>صورة افتراضية لشيخ</h3>
         <div className="row wrap between" style={{ gap: 6, marginBlockEnd: 8 }}>
-          <button className={`chip ${!lecture.cover_sheikh ? 'active' : ''}`} onClick={() => chooseSheikh('')}>بدون صورة شيخ</button>
+          <button className={`chip ${!lecture.cover_sheikh ? 'active' : ''}`} style={{ minHeight: 44 }} onClick={() => chooseSheikh('')}>بدون صورة شيخ</button>
           <span className="small muted">الصورة اليدوية للمادة تتقدّم على صورة الشيخ</span>
         </div>
         <div style={{ display: 'grid', gap: 6 }}>

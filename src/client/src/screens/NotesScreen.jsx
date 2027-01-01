@@ -328,12 +328,14 @@ export default function NotesScreen({ onOpen, onToast, onDirty }) {
       </header>
 
       <div className="ns-tabs tabs" role="tablist" aria-label="أقسام الملاحظات">
-        <button role="tab" aria-selected={tab === 'all'} aria-label={`كل الملاحظات (${notes.length})`}
+        <button id="ns-tab-all" role="tab" aria-selected={tab === 'all'} aria-controls="ns-panel-all"
+          aria-label={`كل الملاحظات (${notes.length})`}
           className={`ns-tab tab ${tab === 'all' ? 'active' : ''}`}
           onClick={() => setTab('all')}>
           <span>كل الملاحظات</span><span className="ns-tab-count num">{notes.length}</span>
         </button>
-        <button role="tab" aria-selected={tab === 'session'} aria-label={`جلسة المراجعة (${session.length})`}
+        <button id="ns-tab-session" role="tab" aria-selected={tab === 'session'} aria-controls="ns-panel-session"
+          aria-label={`جلسة المراجعة (${session.length})`}
           className={`ns-tab tab ${tab === 'session' ? 'active' : ''}`}
           onClick={() => setTab('session')}>
           <span>جلسة المراجعة</span><span className="ns-tab-count num">{session.length}</span>
@@ -356,7 +358,7 @@ export default function NotesScreen({ onOpen, onToast, onDirty }) {
         <button className="btn" onClick={load}><RefreshCw size={16} aria-hidden="true" /> إعادة المحاولة</button>
       </section>}
 
-      {!loading && !error && tab === 'all' && <section className="ns-section" aria-label="كل الملاحظات">
+      {!loading && !error && tab === 'all' && <section id="ns-panel-all" role="tabpanel" aria-labelledby="ns-tab-all" className="ns-section" aria-label="كل الملاحظات">
         <div className="ns-section-head m-section-head">
           <span>الملاحظات <span className="num">{sorted.length}</span></span>
           <span className="small">اختر «+ جلسة المراجعة» لبناء جلسة متسلسلة</span>
@@ -380,7 +382,7 @@ export default function NotesScreen({ onOpen, onToast, onDirty }) {
         </div>}
       </section>}
 
-      {!loading && !error && tab === 'session' && <section className="ns-section" aria-label="جلسة المراجعة">
+      {!loading && !error && tab === 'session' && <section id="ns-panel-session" role="tabpanel" aria-labelledby="ns-tab-session" className="ns-section" aria-label="جلسة المراجعة">
         <div className="ns-deck">
           <div className="ns-deck-head">
             <span className="ns-deck-title">جلسة المراجعة</span>

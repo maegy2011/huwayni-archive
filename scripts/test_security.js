@@ -129,8 +129,10 @@ const ts = () => new Date().toISOString();
     })).status, 200);
     const done = (await j(`/api/uploads/${up.id}/complete`, 'POST', { mime: 'text/html' })).data;
     const uploaded = (await j(`/api/lectures/${done.lectureId}`)).data;
-    assert.equal(uploaded.original_mime, '', 'unwhitelisted extension stores empty MIME');
-    assert.ok(uploaded.original_path && uploaded.original_path.endsWith('original.bin'));
+    assert.equal(uploaded.original_mime || '', '', 'unwhitelisted extension stores no MIME');
+    assert.equal(uploaded.has_original, true, 'unwhitelisted extension stored on disk');
+    const stored = db.prepare('SELECT original_path FROM lectures WHERE id=?').get(done.lectureId);
+    assert.ok(stored?.original_path?.endsWith('original.bin'));
     console.log('4. security headers + MIME sanitization ok');
 
     /* --- Path containment (direct paths + symlink escape) --- */

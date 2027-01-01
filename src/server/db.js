@@ -262,7 +262,7 @@ function search(q, { type = 'all', limit = 60 } = {}) {
     }
     if (!notes.length) {
       notes = db.prepare(`SELECT n.*, n.description AS snippet FROM notes n
-        WHERE n.title LIKE ? OR n.description LIKE ? LIMIT ?`).all(like, like, limit);
+        WHERE normalize_ar(n.title) LIKE ? OR normalize_ar(n.description) LIKE ? LIMIT ?`).all(like, like, limit);
     }
   }
   return { lectures, notes };

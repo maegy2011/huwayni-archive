@@ -344,16 +344,19 @@ export default function Lecture({ id, initialSec, onBack, onToast, onDirty }) {
       </div>
 
       <div className="lec-tabs tabs" role="tablist" aria-label="أقسام المادة">
-        <button role="tab" aria-selected={tab === 'text'} className={`tab lec-tab ${tab === 'text' ? 'active' : ''}`}
+        <button id="lec-tab-text" role="tab" aria-selected={tab === 'text'} aria-controls="lec-panel-text"
+          className={`tab lec-tab ${tab === 'text' ? 'active' : ''}`}
           onClick={() => setTab('text')}>المتن</button>
-        <button role="tab" aria-selected={tab === 'notes'} className={`tab lec-tab ${tab === 'notes' ? 'active' : ''}`}
+        <button id="lec-tab-notes" role="tab" aria-selected={tab === 'notes'} aria-controls="lec-panel-notes"
+          className={`tab lec-tab ${tab === 'notes' ? 'active' : ''}`}
           onClick={() => setTab('notes')}>الملاحظات <span className="lec-tab-count num">{notes.length}</span></button>
-        <button role="tab" aria-selected={tab === 'review'} className={`tab lec-tab ${tab === 'review' ? 'active' : ''}`}
+        <button id="lec-tab-review" role="tab" aria-selected={tab === 'review'} aria-controls="lec-panel-review"
+          className={`tab lec-tab ${tab === 'review' ? 'active' : ''}`}
           onClick={() => setTab('review')}>المراجعة والتصدير</button>
       </div>
 
       {tab === 'text' && (
-        <section className="lec-panel" aria-label="المتن">
+        <section id="lec-panel-text" role="tabpanel" aria-labelledby="lec-tab-text" className="lec-panel" aria-label="المتن">
           <div className="lec-mode-bar">
             <div className="lec-mode-btns" role="group" aria-label="وضع عرض المتن">
               <button className={`chip lec-mode-btn ${textMode === 'reader' ? 'active' : ''}`} aria-pressed={textMode === 'reader'}
@@ -371,7 +374,7 @@ export default function Lecture({ id, initialSec, onBack, onToast, onDirty }) {
       )}
 
       {tab === 'notes' && (
-        <section className="lec-notes" aria-label="الملاحظات">
+        <section id="lec-panel-notes" role="tabpanel" aria-labelledby="lec-tab-notes" className="lec-notes" aria-label="الملاحظات">
           <button className="accordion-head lec-notes-toggle" onClick={() => setNotesOpen(o => !o)} aria-expanded={notesOpen}>
             <span className="row">كروت الملاحظات <span className="chip num">{notes.length}</span></span>
             {notesOpen ? <ChevronUp size={18} aria-hidden="true" /> : <ChevronDown size={18} aria-hidden="true" />}
@@ -391,7 +394,7 @@ export default function Lecture({ id, initialSec, onBack, onToast, onDirty }) {
       )}
 
       {tab === 'review' && (
-        <section className="lec-review" aria-label="المراجعة والتصدير">
+        <section id="lec-panel-review" role="tabpanel" aria-labelledby="lec-tab-review" className="lec-review" aria-label="المراجعة والتصدير">
           <span className="lec-kicker">أدوات المراجعة والتصدير</span>
           <div className="lec-review-grid">
             <button className="btn" onClick={() => setSheet('diff')}><GitCompare size={16} aria-hidden="true" /> عرض الفرق بين raw / المنسّق / المعتمد</button>

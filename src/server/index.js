@@ -42,7 +42,8 @@ function isInsideData(abs) {
 }
 /** Resolve + realpath containment check against DATA_DIR; throws 403 on escape or symlink out. */
 function assertWithinData(target) {
-  const abs = path.resolve(target);
+  /* Anchor cwd-relative DB paths inside DATA_DIR so a tampered row cannot reach server cwd. */
+  const abs = path.isAbsolute(String(target || '')) ? path.resolve(target) : path.resolve(DATA_DIR, String(target || ''));
   if (!isInsideData(abs)) throw Object.assign(new Error('path outside data directory'), { status: 403 });
   let cur = abs;
   while (!fs.existsSync(cur)) {
@@ -249,7 +250,6 @@ function serializeLecture(lec, { full = false } = {}) {
     segment_count: segmentCount,
     job: progress.job,
     transcript_status: progress.transcript_status,
-    ...lec,
     tags: JSON.parse(lec.tags_json || '[]'),
     playback_prefs: JSON.parse(lec.playback_prefs_json || '{}'),
     silence_gaps: JSON.parse(lec.silence_gaps_json || '[]'),
@@ -269,6 +269,8 @@ function serializeLecture(lec, { full = false } = {}) {
     })(),
   };
   delete out.tags_json; delete out.playback_prefs_json; delete out.silence_gaps_json;
+  /* Never expose host filesystem layout in API responses. */
+  delete out.original_path; delete out.audio_path; delete out.cover_path; delete out.original_mime;
   if (full) {
     out.text = getTextState(lec.id);
     out.segments = getSegments(lec.id);
@@ -281,7 +283,9 @@ function serializeLecture(lec, { full = false } = {}) {
   return out;
 }
 function serializeNote(n) {
-  return { ...n, tags: JSON.parse(n.tags_json || '[]') };
+  const out = { ...n, tags: JSON.parse(n.tags_json || '[]') };
+  delete out.tags_json;
+  return out;
 }
 
 /** Destructive endpoints require an explicit confirmation token from the UI. */
@@ -295,10 +299,9 @@ function confirmed(req, res) {
 }
 /** Never follow symlinks or touch anything outside DATA_DIR even if a DB path was tampered with. */
 function removeWithinData(target, removed) {
-  let safe;
-  try { safe = assertWithinData(target); } catch { return; }
-  const abs = path.resolve(target);
-  if (safe === DATA_REAL || abs === DATA_REAL) return;
+  let abs;
+  try { abs = assertWithinData(target); } catch { return; }
+  if (abs === DATA_REAL) return;
   let stat;
   try { stat = fs.lstatSync(abs); } catch { return; }
   if (stat.isSymbolicLink()) return;
@@ -606,6 +609,12 @@ app.delete('/api/lectures/:id', (req, res) => {
     db.exec('BEGIN');
     db.prepare('DELETE FROM jobs WHERE lecture_id=?').run(lec.id);
     db.prepare('DELETE FROM lectures WHERE id=?').run(lec.id);
+    /* ON DELETE CASCADE removes series_items links; re-sequence contiguous sort_order. */
+    const updOrder = db.prepare('UPDATE series_items SET sort_order=? WHERE series_id=? AND lecture_id=?');
+    for (const { series_id } of db.prepare('SELECT DISTINCT series_id FROM series_items').all()) {
+      const items = db.prepare('SELECT lecture_id FROM series_items WHERE series_id=? ORDER BY sort_order, lecture_id').all(series_id);
+      items.forEach((it, i) => updOrder.run(i, series_id, it.lecture_id));
+    }
     db.exec('COMMIT');
   } catch (e) { db.exec('ROLLBACK'); return res.status(500).json({ error: e.message }); }
   for (const target of [
@@ -621,7 +630,8 @@ app.delete('/api/lectures/:id', (req, res) => {
 app.post('/api/lectures/:id/progress', (req, res) => {
   const lec = getLecture(req.params.id);
   if (!lec) return res.status(404).json({ error: 'not found' });
-  const pos = Math.max(0, Number(req.body?.position_sec) || 0);
+  const pos = Math.min(Math.max(0, Number(req.body?.position_sec) || 0),
+    lec.duration_sec > 0 ? lec.duration_sec : Infinity);
   const prefs = req.body?.playback_prefs
     ? JSON.stringify({ ...JSON.parse(lec.playback_prefs_json || '{}'), ...req.body.playback_prefs })
     : lec.playback_prefs_json;
@@ -722,10 +732,12 @@ app.get('/api/lectures/:id/sync/:format', (req, res) => {
   try {
     const f = req.params.format;
     const lec = getLecture(req.params.id);
-    const body = f === 'json' ? JSON.stringify(exporters.buildSyncDocument(req.params.id), null, 2)
-      : f === 'srt' ? exporters.buildSrt(req.params.id)
-      : f === 'vtt' ? exporters.buildVtt(req.params.id) : null;
-    if (body === null) return res.status(400).json({ error: 'unknown format' });
+    if (!['json', 'srt', 'vtt'].includes(f)) return res.status(400).json({ error: 'unknown format' });
+    /* Serve the canonical generated file verbatim so generated_at never drifts from disk. */
+    const canonical = path.join(DATA_DIR, 'media', req.params.id, `transcript.${f}`);
+    const body = fs.existsSync(canonical) ? fs.readFileSync(canonical, 'utf8')
+      : (f === 'json' ? JSON.stringify(exporters.buildSyncDocument(req.params.id), null, 2)
+        : f === 'srt' ? exporters.buildSrt(req.params.id) : exporters.buildVtt(req.params.id));
     res.setHeader('Content-Type', f === 'json' ? 'application/json' : 'text/plain; charset=utf-8');
     res.setHeader('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent((lec?.title || 'transcript') + '.' + f)}`);
     res.send(body);

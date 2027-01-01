@@ -1,5 +1,29 @@
 # Changelog
 
+## 1.2.1 — 2027-01-01
+
+Patch release driven by three independent specialist QA workers (API/security
+black-box, end-to-end lifecycle, client logic/contract/a11y): 252 QA assertions
+now pass with zero failures.
+
+- **No host-path leakage:** `serializeLecture` removes duplicate spread and drops
+  `original_path`, `audio_path`, `cover_path`, `original_mime`; `serializeNote`
+  drops `tags_json`; relative DB paths in `assertWithinData` are anchored to
+  `DATA_DIR`.
+- **Archive portability:** import rewrites `original_path`/`audio_path`/`cover_path`
+  into the target `DATA_DIR`, so exported and re-imported archives keep working
+  audio/video media instead of 404.
+- **Data integrity:** `/progress` clamps `position_sec` to `[0, duration_sec]`;
+  lecture deletion re-sequences `series_items.sort_order` contiguously; short
+  note search fallback is Arabic-normalized; `/sync/json` serves the canonical
+  `transcript.json` verbatim so `generated_at` matches disk.
+- **Accessibility:** 44px interactive chips in `RetranscribeSheet` and
+  `CoverSheet`; `role="tabpanel"`/`aria-controls`/`aria-labelledby` on Lecture
+  and Notes tabs; roll peek text no longer loses AA contrast via opacity.
+- **QA suites added:** `scripts/test_qa_api_suite.js` (125 PASS),
+  `scripts/test_qa_e2e_lifecycle.js` + helpers/shim (42 PASS),
+  `scripts/test_qa_client_*.js` (85 PASS). All seven original suites pass too.
+
 ## 1.2.0 — 2027-01-01
 
 Security hardening and playback/session reliability release following a full

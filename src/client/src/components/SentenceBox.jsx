@@ -61,7 +61,7 @@ const SENTENCE_CSS = `
 .lec-roll-peek{flex:0 0 var(--lec-roll-step);height:var(--lec-roll-step);overflow:hidden;
   padding-inline:var(--space-3);font-family:var(--font-read);font-size:var(--reader-size);
   line-height:var(--lec-roll-step);color:var(--lec-soft);white-space:nowrap;text-align:start;
-  text-overflow:ellipsis;opacity:.72;user-select:none}
+  text-overflow:ellipsis;user-select:none}
 .lec-roll-peek.top{-webkit-mask-image:linear-gradient(to bottom,transparent,#000 92%);
   mask-image:linear-gradient(to bottom,transparent,#000 92%)}
 .lec-roll-peek.bottom{-webkit-mask-image:linear-gradient(to bottom,#000 8%,transparent);
