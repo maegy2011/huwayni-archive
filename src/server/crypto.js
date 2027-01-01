@@ -8,6 +8,8 @@ const ARABIC_DIACRITICS = /[\u064B-\u065F\u0670\u06D6-\u06ED\u0640]/g;
 /** Normalize Arabic for search and word-fidelity comparison (never mutates stored text). */
 function normalizeArabic(input) {
   return String(input || '')
+    /* Strip control chars (incl. NUL) before FTS5 MATCH phrase quoting. */
+    .replace(/[\u0000-\u001F\u007F]/g, ' ')
     .replace(ARABIC_DIACRITICS, '')
     .replace(/[أإآٱ]/g, 'ا')
     .replace(/ة/g, 'ه')

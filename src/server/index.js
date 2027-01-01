@@ -68,6 +68,10 @@ function withinDataOrNull(target) {
 function mediaMimeFor(file) {
   return MEDIA_MIME[path.extname(String(file || '')).toLowerCase()] || 'application/octet-stream';
 }
+function finiteNumber(value, fallback) {
+  const n = Number(value);
+  return Number.isFinite(n) ? n : fallback;
+}
 function clampInt(value, fallback, min, max) {
   const n = Number(value);
   if (!Number.isFinite(n)) return fallback;
@@ -783,10 +787,10 @@ app.get('/api/notes', (req, res) => {
   res.json(notes);
 });
 app.post('/api/notes', (req, res) => {
-  const lec = getLecture(req.body?.lecture_id);
+  const lec = req.body?.lecture_id != null ? getLecture(String(req.body.lecture_id)) : null;
   if (!lec) return res.status(404).json({ error: 'lecture not found' });
-  const start = Math.max(0, Number(req.body?.start_sec) || 0);
-  const end = Math.max(start + 0.2, Number(req.body?.end_sec) || start + 1);
+  const start = Math.max(0, finiteNumber(req.body?.start_sec, 0));
+  const end = Math.max(start + 0.2, finiteNumber(req.body?.end_sec, start + 1));
   const id = uid(), ts = now();
   db.prepare(`INSERT INTO notes (id, lecture_id, start_sec, end_sec, title, description, tags_json, category, origin, created_at, updated_at)
     VALUES (?,?,?,?,?,?,?,?,?,?,?)`).run(id, lec.id, start, end,
@@ -800,8 +804,10 @@ app.post('/api/notes', (req, res) => {
 app.patch('/api/notes/:id', (req, res) => {
   const n = db.prepare('SELECT * FROM notes WHERE id=?').get(req.params.id);
   if (!n) return res.status(404).json({ error: 'not found' });
-  const start = req.body?.start_sec !== undefined ? Math.max(0, Number(req.body.start_sec)) : n.start_sec;
-  const end = req.body?.end_sec !== undefined ? Math.max(start + 0.2, Number(req.body.end_sec)) : n.end_sec;
+  const start = req.body?.start_sec !== undefined
+    ? Math.max(0, finiteNumber(req.body.start_sec, n.start_sec)) : n.start_sec;
+  const end = req.body?.end_sec !== undefined
+    ? Math.max(start + 0.2, finiteNumber(req.body.end_sec, n.end_sec)) : n.end_sec;
   db.prepare(`UPDATE notes SET start_sec=?, end_sec=?, title=?, description=?, tags_json=?, category=?, origin=?, updated_at=? WHERE id=?`)
     .run(start, end, req.body?.title ?? n.title, req.body?.description ?? n.description,
       JSON.stringify(req.body?.tags ?? JSON.parse(n.tags_json || '[]')),

@@ -147,12 +147,18 @@ function cssBlocks(src, re) {
   }
   return out;
 }
-s.check('no :root token value drift vs HEAD~1 theme.css', () => {
+s.check('no :root token value drift vs HEAD~1 theme.css (except documented AA --ink-3 bump)', () => {
   const a = cssBlocks(prevTheme, /:root[^{]*\{/g);
   const b = cssBlocks(th, /:root[^{]*\{/g);
   eq(a.length, 7, 'HEAD~1 :root block count');
   eq(b.length, 7, 'HEAD :root block count');
-  for (let i = 0; i < a.length; i++) eq(b[i], a[i], `:root block #${i + 1} drift`);
+  for (let i = 0; i < a.length; i++) {
+    if (i === 0) {
+      /* R2 visual QA: dark --ink-3 0.58 -> 0.61 raises contrast 4.46:1 -> >=4.5:1 on --paper-1. */
+      const expected = a[i].replace('--ink-3:oklch(0.58 0.012 80)', '--ink-3:oklch(0.61 0.012 80)');
+      eq(b[i], expected, ':root block #1 drift beyond documented AA --ink-3 bump');
+    } else eq(b[i], a[i], `:root block #${i + 1} drift`);
+  }
 });
 s.check('no desktop >=1024px rule drift vs HEAD~1 theme.css', () => {
   const re = /@media\s*\(min-width\s*:\s*1024px\)\s*\{/g;
