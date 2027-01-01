@@ -3,10 +3,12 @@
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](LICENSE)
 [![Arabic](https://img.shields.io/badge/العربية-أولاً-5f8a66)](README.md)
 [![Live](https://img.shields.io/badge/live-mohamedadel.cfd%2FAlHuwainiArchive-c59a54)](https://mohamedadel.cfd/AlHuwainiArchive/)
+[![Version](https://img.shields.io/badge/version-1.1.0-c59a54)](CHANGELOG.md)
 
-Local-first, mobile-first Arabic lecture & khutba archive: verbatim on-device
-TinyASR transcription, protected AI formatting, timestamped notes, synced
-audio/video playback, searchable library, and portable export/import.
+Local-first, mobile-first Arabic lecture & khutba archive (v1.1.0): verbatim on-device
+TinyASR transcription with calibrated sentence reassembly, parallel upload/transcription
+queue, protected AI formatting, timestamped notes, notebook-roll synced playback,
+searchable library, and portable export/import.
 
 **Live:** <https://mohamedadel.cfd/AlHuwainiArchive/> · **Quick start:**
 `npm install && npm start` → `http://127.0.0.1:3780` ·
@@ -31,14 +33,16 @@ audio/video playback, searchable library, and portable export/import.
 
 ## العربية
 
-**أرشيف الشيخ أبو إسحاق الحويني – رحمه الله — للمحاضرات والخطب** · تطبيق ويب شخصي， موبايل أولاً، يعمل محلياً بالكامل لتفريغ المحاضرات والدروس والخطب الصوتية والمرئية إلى نص عربي، مع أرشيف منظّم ومفهرس ومزامنة النص مع الصوت والصورة.
+**أرشيف الشيخ أبو إسحاق الحويني – رحمه الله — للمحاضرات والخطب** · تطبيق ويب شخصي، موبايل أولاً، يعمل محلياً بالكامل لتفريغ المحاضرات والدروس والخطب الصوتية والمرئية إلى نص عربي، مع أرشيف منظّم ومفهرس ومزامنة النص مع الصوت والصورة (الإصدار 1.1.0).
 
-- **التفريغ:** محرك `TinyASR` العربي (INT4، Apache-2.0) محلياً على المعالج بلا GPU وبلا إرسال الصوت للخارج؛ جملة بجملة بتوقيتات دقيقة، وصوت Opus محفوظ دائماً للاستماع بدل المشاهدة، ورفع مجزّأ قابل للاستئناف بلا حد لحجم الملف.
+- **التفريغ:** محرك `TinyASR` العربي (INT4، Apache-2.0) محلياً على المعالج بلا GPU وبلا إرسال الصوت للخارج؛ تجميع جمل مُعاير على علامات الترقيم ووقفات ≥3ث ودفعات ≤90ث لا تُفكّ ملفاً طويلاً كاملاً في الذاكرة، وصوت Opus محفوظ دائماً للاستماع بدل المشاهدة، ورفع مجزّأ قابل للاستئناف بلا حد لحجم الملف.
+- **الرفع المتعدد والطابور المتوازي:** اختيار عدة ملفات دفعة واحدة، جلستان ASR متوازيتان افتراضياً مع حارس ذاكرة، تقدّم وحالة حيّة على الكروت والطابور، إيقاف مؤقت مع حفظ موضع الاستئناف، استئناف بعد إعادة التشغيل، إيقاف نهائي، وحذف مؤكّد للعملية فقط، مع تصفية وفرز وبحث عربي في كل العمليات.
 - **المتن لا يمس:** يُحفظ `raw_text` كما هو للأبد، وتنسيق الـ AI محمي بحارس يرفض أي تغيير في تسلسل الكلمات؛ أي تصحيح من المستخدم يُسجَّل كمراجعة ببصمة قبل/بعد، والنسخة المعتمدة هي ما يُصدَّر إلى PDF/DOCX مع غلاف يحمل العنوان والوصف.
-- **التشغيل والمزامنة:** `transcript.json` هو الأصل، ويُولَّد منه `.srt`/`.vtt`؛ مشغّل متزامن مع تمييز الجملة النشطة، تخطي الصمت، السرعة، تكرار A→B، واستماع فقط.
+- **التشغيل ورول الدفتر:** `transcript.json` هو الأصل، ويُولَّد منه `.srt`/`.vtt`؛ **رول دفتر** بارتفاع ثابت تحت الوسيط بسطور تتحرك مع النص (ورق كريمي نهاري ورقّ داكن ليلي، هامش نحاسي، عدّاد، شريط تقدّم، ونقطة ملاحظة) بلا تحريك للصفحة، وزر شبه شفاف للسلسلة المتصلة/المقطوعة يبدّل المتابعة التلقائية ويُحفظ مع آخر موضع استماع. تخطي الصمت، السرعة، تكرار A→B، واستماع فقط تبقى كما هي.
+- **التصميم للموبايل «مخطوطة السند»:** هوية بصرية موحّدة لكل الشاشات الست بثلاث مستويات سطح وخط نسخ للعناوين وحواف نحاسية وأهداف لمس 44px، متوافقة مع 320px والمنظر الأفقي القصير والوضعين الليلي والنهاري (المواصفة في `docs/MOBILE_REDESIGN_SPEC.md`).
 - **الملاحظات والسلاسل:** زر مزدوج لبدء/إيقاف ملاحظة عند ثانية محددة، عنوان/وصف/وسوم/تصنيف يدوياً أو باقتراح NIM، أوضاع تشغيل (مرة / عدد مرات / دائماً)، قائمة مطوية افتراضياً، بحث شامل، وجلسة مراجعة متسلسلة، وإدارة كاملة للسلاسل.
 - **AI:** NVIDIA NIM (مفتاح مشفّر محلياً، قائمة موديلات حية كاملة قابلة للبحث، اختبار اتصال فعلي، وعمل كامل دون اتصال عند غيابه).
-- **النقل:** `archive.zip` بضغطة واحدة يشمل قاعدة SQLite والوسائط والملاحظات والسلاسل مع تحقق SHA-256 ونسخة أمان تلقائية.
+- **البحث والنقل:** فهرس FTS5 ثلاثي الحروف (`bm25`) على الجمل والملاحظات مع عرض «مقاطع مطابقة»؛ و`archive.zip` بضغطة واحدة يشمل قاعدة SQLite والوسائط والملاحظات والسلاسل مع تحقق SHA-256 ونسخة أمان تلقائية.
 
 ## English
 
@@ -47,22 +51,36 @@ local-first Arabic web app that transcribes lectures, lessons and spoken sermons
 into verbatim text, with an organised searchable archive and synced playback.
 
 - **On-device ASR:** Arabic TinyASR INT4 (Apache-2.0) on CPU — no GPU, no cloud
-  audio upload, sentence-level timestamps, permanent 64 kbps Opus audio, and
-  resumable chunked uploads with no file-size cap.
+  audio upload, punctuation-led sentence reassembly calibrated on real audio,
+  ≤90 s batched decoding for long lectures, sentence-level timestamps, permanent
+  64 kbps Opus audio, and resumable chunked uploads with no file-size cap.
+- **Multi-file upload & parallel queue:** batch selection, 2 concurrent ASR
+  sessions by default (memory-guarded), live progress/status on every card and
+  job row, cooperative pause/resume across restarts, stop, confirmed job-only
+  delete, and Arabic filter/sort/search over all operations.
 - **Verbatim guarantee:** immutable `raw_text`; AI formatting is gated by a
   deterministic word-sequence fingerprint that rejects any rewritten word.
   User corrections are append-only revisions with before/after SHA-256; exports
   render only the approved revision with a metadata cover (title + description).
-- **Sync & playback:** canonical `transcript.json` → derived `.srt`/`.vtt`;
-  active-sentence highlight, click-to-seek, skip silence, 0.5x–3x speed, A→B
-  repeat, listen-only mode, and note markers on the progress bar.
+- **Sync & notebook roll:** canonical `transcript.json` → derived `.srt`/`.vtt`;
+  a fixed-height notebook roll under the media with ruled lines moving with the
+  text, prev/active/next peek, sentence counter, progress and note dot, plus a
+  ghost `Link2`/`Unlink` auto-follow toggle persisted with last listening
+  position (no page scrolling). Skip silence, 0.5x–3x speed, A→B repeat,
+  listen-only mode, and note markers remain intact.
+- **Mobile visual identity («مخطوطة السند»):** cohesive manuscript design across
+  all six screens with three surface planes, Naskh editorial titles, brass
+  hairlines and active bottom-nav indicator, 44 px targets, AA contrast in dark
+  and light, 320 px→1440 px and short-landscape safe — CSS-only over existing
+  tokens (`docs/MOBILE_REDESIGN_SPEC.md`).
 - **Notes & series:** dual start/stop note button (`N` shortcut), optional AI
   title/description/tags/category, once / N-times / infinite note looping,
   collapsed note cards, global search, review session, and full series CRUD.
 - **AI metadata:** NVIDIA NIM with an encrypted local key, full live searchable
   model list, real chat-completion connection test, and graceful offline fallback.
-- **Portability:** one-click `archive.zip` (SQLite snapshot + media + SHA-256
-  manifest), streaming verified import with automatic safety backup.
+- **Search & portability:** FTS5 trigram `bm25()` over sentences and notes with
+  «مقاطع مطابقة» results; one-click `archive.zip` (SQLite snapshot + media +
+  SHA-256 manifest), streaming verified import with automatic safety backup.
 - **Exports:** Arabic-shaped PDF & RTL DOCX with Hindi-Indic footer page numbers,
   plus `transcript.json`, `.srt`, `.vtt`, `.txt`.
 
@@ -558,7 +576,8 @@ bi arşîveke lêgerînbar û lêdana hevdem.
 | `src/client/` | React 19 PWA (RTL, mobile-first, dark default, Tiptap block editor) |
 | `native/models/` | Prebuilt `tinyasr.wasm` + downloaded `ar.tzf`, `silero_vad.onnx`, `tinypar.tpar` |
 | `scripts/` | `download-models.sh`, `asr-worker.js`, `make_logo.py`, tests |
-| `docs/` | `system.md`, `ia.md`, `deploy.md` |
+| `docs/` | `system.md`, `ia.md`, `deploy.md`, `CHAT_CONSTITUTION.md`, `MOBILE_REDESIGN_SPEC.md` |
+| `memory.md`, `MEMORY.md`, `memory/` | Project invariants, delivery log, and dated implementation records |
 | `data/` | Runtime SQLite, encrypted key, fonts, media, uploads, exports, backups (gitignored) |
 
 ## Setup
