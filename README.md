@@ -12,9 +12,11 @@ searchable library, and portable export/import.
 
 **Security (v1.2.x):** when the local passphrase lock is enabled, all `/api/*`
 routes require a signed HttpOnly `SameSite=Strict` session cookie obtained from
-`/api/lock/verify`; the lock is a real server-side gate, not just a UI screen.
-If deployed behind a public reverse proxy, keep HTTPS termination and restrict
-Origin/Host as configured in `src/server/index.js`.
+`/api/lock/verify`; cookies are bound to the passphrase epoch so changing the
+passphrase revokes them, and imported archives cannot set `lock_hash`. The lock
+is a real server-side gate, not just a UI screen. If deployed behind a public
+reverse proxy, keep HTTPS termination and restrict Origin/Host as configured in
+`src/server/index.js`.
 
 **Live:** <https://mohamedadel.cfd/AlHuwainiArchive/> · **Quick start:**
 `npm install && npm start` → `http://127.0.0.1:3780` ·
@@ -581,7 +583,7 @@ bi arşîveke lêgerînbar û lêdana hevdem.
 | `src/server/` | Express API, `node:sqlite` DB, TinyASR WASM wrapper, pipeline, NIM proxy, exporters |
 | `src/client/` | React 19 PWA (RTL, mobile-first, dark default, Tiptap block editor) |
 | `native/models/` | Prebuilt `tinyasr.wasm` + downloaded `ar.tzf`, `silero_vad.onnx`, `tinypar.tpar` |
-| `scripts/` | `download-models.sh`, `asr-worker.js`, `make_logo.py`, tests |
+| `scripts/` | `download-models.sh`, `asr-worker.js`, `make_logo.py`, 19 test suites (`test*.js`: original + QA rounds 1–3) |
 | `docs/` | `system.md`, `ia.md`, `deploy.md`, `CHAT_CONSTITUTION.md`, `MOBILE_REDESIGN_SPEC.md` |
 | `memory.md`, `MEMORY.md`, `memory/` | Project invariants, delivery log, and dated implementation records |
 | `data/` | Runtime SQLite, encrypted key, fonts, media, uploads, exports, backups (gitignored) |
@@ -597,3 +599,15 @@ npm run build:client:lowmem   # or: BASE_PATH=/AlHuwainiArchive npm --prefix src
 
 `DATA_DIR` and `PORT` are optional env overrides. NVIDIA NIM key is configured
 in-app (Settings), encrypted at rest — never committed.
+
+### Testing
+
+19 suites (original + three specialist QA rounds: black-box/E2E, fuzz/concurrency/UI,
+live-data snapshot/red-team/performance). Run sequentially on memory-tight hosts:
+
+```bash
+for t in scripts/test_*.js; do NODE_OPTIONS=--max-old-space-size=24 node "$t" || break; done
+```
+
+Round-3 live-data findings awaiting owner approval are recorded in
+`memory/QA-ROUNDS-2027-01-01.md`.
